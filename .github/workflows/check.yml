@@ -25,7 +25,14 @@ jobs:
         with: { php-version: '8.4', extensions: 'pdo_pgsql, pgsql, intl, bcmath', coverage: none }
       - run: composer install --no-interaction --no-progress
       - run: cp .env.example .env && php artisan key:generate
-      - run: php artisan test
+      - name: Run the tests
+        shell: bash
+        run: php artisan test --compact 2>&1 | tee /tmp/out.log
+      - &report
+        name: Show the end of the output on the run's page
+        if: failure()
+        working-directory: /tmp
+        run: echo "::error::$(tail -n 45 /tmp/out.log | cut -c1-300 | sed -e 's/\x1b\[[0-9;]*m//g' -e 's/%/%25/g' -e 's/$/%0A/' | tr -d '\r\n')"
 
   # The real install script on a clean server, with certificates that only this check trusts.
   install:
@@ -35,17 +42,23 @@ jobs:
       - uses: actions/checkout@v4
         with: { path: pos-erp, ref: '${{ github.head_ref || github.ref_name }}' }
       - run: sudo mv pos-erp /var/www/pos-erp && sudo chown -R root:root /var/www/pos-erp
-      - run: sudo LOCAL_CERTS=1 bash /var/www/pos-erp/deploy/install.sh pos.test
+      - name: Install
+        shell: bash
+        run: sudo LOCAL_CERTS=1 bash /var/www/pos-erp/deploy/install.sh pos.test 2>&1 | tee /tmp/out.log
       - name: Create a shop
         working-directory: /var/www/pos-erp/backend
+        shell: bash
         run: |
-          sudo -u www-data php8.4 artisan tinker --execute='
+          exec > >(tee /tmp/out.log) 2>&1
+          sudo -u www-data HOME=/tmp php8.4 artisan tinker --execute='
             $plan = App\Models\Central\Plan::create(["name" => "Check", "monthly_price" => 1, "annual_price" => 10]);
             $p = app(App\Services\Tenancy\TenantProvisioner::class);
             $t = $p->register(["name" => "Demo", "company_name" => "Demo", "slug" => "demo", "contact_name" => "Owner", "contact_email" => "owner@demo.test", "plan_id" => $plan->id, "billing_cycle" => "monthly"]);
             if (! $p->provision($t)) { throw new Exception("The shop was not created."); }'
       - name: Open the pages
+        shell: bash
         run: |
+          exec > >(tee /tmp/out.log) 2>&1
           get() { curl -sk --max-time 30 --resolve "*:443:127.0.0.1" --resolve "*:80:127.0.0.1" "$@"; }
           for host in admin.pos.test demo.pos.test; do
             get -f "https://$host/" | grep -q '<div id="root">'
@@ -57,11 +70,14 @@ jobs:
           get https://demo.pos.test/tls-check?domain=demo.pos.test | grep -q '<div id="root">'
           if get https://unknown.pos.test/; then exit 1; fi
       - name: Backup, put it back, update and install again
+        shell: bash
         run: |
+          exec > >(tee /tmp/out.log) 2>&1
           sudo bash /var/www/pos-erp/deploy/backup.sh
           sudo sh -c 'cd /tmp; port=$(sed -n s/^DB_PORT=//p /var/www/pos-erp/backend/.env); for f in /var/backups/pos-erp/*/*.dump; do sudo -u postgres pg_restore -p $port --clean --if-exists --exit-on-error --single-transaction -d $(basename $f .dump) < $f && echo "restored $(basename $f)"; done'
           sudo bash /var/www/pos-erp/deploy/update.sh
           sudo LOCAL_CERTS=1 bash /var/www/pos-erp/deploy/install.sh pos.test
           curl -skf --max-time 30 --resolve "demo.pos.test:443:127.0.0.1" https://demo.pos.test/api/v1/context
       - if: failure()
-        run: sudo journalctl -u caddy -u php8.4-fpm -n 60 --no-pager; sudo tail -n 60 /var/www/pos-erp/backend/storage/logs/*.log
+        run: (sudo journalctl -u caddy -u php8.4-fpm -n 15 --no-pager; sudo sh -c 'tail -n 15 /var/www/pos-erp/backend/storage/logs/*.log') >> /tmp/out.log 2>&1 || true
+      - *report
