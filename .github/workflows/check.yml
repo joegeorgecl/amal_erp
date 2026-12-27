@@ -50,7 +50,7 @@ jobs:
         shell: bash
         run: |
           exec > >(tee /tmp/out.log) 2>&1
-          sudo -u www-data HOME=/tmp php8.4 artisan tinker --execute='
+          sudo -u www-data HOME=/tmp XDG_CONFIG_HOME=/tmp/www php8.4 artisan tinker --execute='
             $plan = App\Models\Central\Plan::create(["name" => "Check", "monthly_price" => 1, "annual_price" => 10]);
             $p = app(App\Services\Tenancy\TenantProvisioner::class);
             $t = $p->register(["name" => "Demo", "company_name" => "Demo", "slug" => "demo", "contact_name" => "Owner", "contact_email" => "owner@demo.test", "plan_id" => $plan->id, "billing_cycle" => "monthly"]);
