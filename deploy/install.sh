@@ -36,6 +36,9 @@ main() {
 
   say 'Preparing the database and settings'
   systemctl enable --now postgresql
+  # Ubuntu leaves this out when the server already has another version of PostgreSQL.
+  pg_lsclusters -h | grep -qE '^17 +main ' || pg_createcluster 17 main
+  systemctl start postgresql@17-main
   local port; port=$(pg_lsclusters -h | awk '$1 == 17 && $2 == "main" { print $3 }')
   [ -n "$port" ] || fail 'PostgreSQL 17 did not start.'
   if [ ! -f "$APP/backend/.env" ]; then
