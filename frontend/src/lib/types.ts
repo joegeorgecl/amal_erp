@@ -1,0 +1,157 @@
+export type Paginated<T> = { data: T[]; current_page: number; last_page: number; total: number }
+
+export type Me = {
+  id: number
+  name: string
+  username: string
+  email: string | null
+  is_owner: boolean
+  permissions: string[]
+  tenant_wide_permissions: string[]
+  subscription: { plan: string | null; status: string | null; expires_at: string | null; usable: boolean; limits: { companies: number | null; branches: number | null; users: number | null } | null }
+}
+
+export type Company = {
+  id: number
+  name: string
+  name_ar: string | null
+  currency: string
+  is_active: boolean
+  can_manage: boolean
+  permissions: string[]
+  registration_number?: string | null
+  vat_number?: string | null
+  country_code?: string
+  financial_year_start_month?: number
+  address?: string | null
+  city?: string | null
+  phone?: string | null
+  email?: string | null
+  sales_terms?: string | null
+  branches_count?: number
+}
+
+export type Branch = {
+  id: number
+  company_id: number
+  company: { id: number; name: string }
+  code: string
+  name: string
+  name_ar: string | null
+  address: string | null
+  city: string | null
+  phone: string | null
+  receipt_header: string | null
+  receipt_footer: string | null
+  receipt_width: number
+  is_active: boolean
+  can_manage: boolean
+}
+
+export type Assignment = {
+  role_id: number
+  role?: string
+  company_id: number | null
+  company?: string | null
+  branch_id: number | null
+  branch?: string | null
+}
+
+export type Employee = {
+  id: number
+  name: string
+  username: string
+  email: string | null
+  phone: string | null
+  employee_code: string
+  is_owner: boolean
+  is_active: boolean
+  activated: boolean
+  can_manage: boolean
+  last_login_at: string | null
+  assignments: Assignment[]
+}
+
+export type Role = {
+  id: number
+  name: string
+  description: string | null
+  company_id: number | null
+  company: string | null
+  permissions: string[]
+  employee_count: number
+  can_manage: boolean
+}
+
+export type Plan = {
+  id: number
+  name: string
+  monthly_price: string
+  annual_price: string
+  currency: string
+  trial_days: number
+  max_companies: number | null
+  max_branches: number | null
+  max_users: number | null
+  is_active: boolean
+}
+
+export type Tenant = {
+  id: string
+  tenant_code: string
+  name: string
+  slug: string
+  status: string
+  contact_name: string
+  contact_email: string
+  contact_phone: string | null
+  created_at: string
+  url: string
+  domains: {
+    id: number
+    domain: string
+    is_primary: boolean
+    verification_status: string
+    verification_record: { name: string; value: string } | null
+  }[]
+  subscription: { plan_id: number; plan: string; billing_cycle: string; status: string; expires_at: string; usable: boolean } | null
+  provisioning_logs?: { operation: string; status: string; error_message: string | null; created_at: string }[]
+  usage?: { companies: number; branches: number; users: number } | null
+  limits?: { companies: number | null; branches: number | null; users: number | null }
+  owner_activated?: boolean
+}
+
+/** Fields shared by all master records. */
+export type Master = { id: number; company_id: number; name: string; name_ar: string | null; is_active: boolean }
+export type TaxGroup = Master & { rate: number; category: string; exemption_reason: string | null }
+export type Unit = Master & { code: string; unit_group_id: number; factor: number | null; allows_decimals: boolean }
+export type Category = Master & { parent_id: number | null; tax_group_id: number | null }
+export type Party = Master & {
+  code: string
+  type?: string
+  mobile: string | null
+  vat_number: string | null
+  city: string | null
+  credit_limit?: string | null
+  is_walk_in?: boolean
+}
+export type ProductUnit = {
+  id: number
+  unit_id: number
+  is_base: boolean
+  factor: number
+  selling_price: string
+  wholesale_price: string | null
+  barcode: string | null
+  unit: { id: number; name: string; code: string }
+}
+export type Product = Master & {
+  sku: string
+  type: string
+  cost_price?: string
+  price_includes_tax: boolean
+  category: { id: number; name: string }
+  tax_group: { id: number; name: string; rate: number }
+  units: ProductUnit[]
+}
+export type Account = Master & { code: string; type: string; parent_id: number | null; is_group: boolean; system_key: string | null; balance: string }

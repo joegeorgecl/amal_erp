@@ -1,0 +1,6 @@
+/.cache/
+/pgdata/
+/tools/postgres/node_modules/
+node_modules/
+vendor/
+.env

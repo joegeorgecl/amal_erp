@@ -1,0 +1,468 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Central\Tenant;
+use App\Models\Tenant\JournalEntry;
+use App\Models\Tenant\Role;
+use App\Models\Tenant\User;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
+use Tests\TestCase;
+
+class SalesTest extends TestCase
+{
+    private Tenant $t;
+
+    private string $owner;
+
+    private int $company;
+
+    private int $branch;
+
+    private array $units;
+
+    private array $accounts;
+
+    private int $product;
+
+    private int $piece;
+
+    private int $carton;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->t = $this->tenant('alpha');
+        $this->owner = $this->ownerToken('alpha');
+        $this->company = $this->send('GET', 'companies')->json('data.0.id');
+        $this->branch = $this->send('GET', 'branches')->json('data.0.id');
+        $this->units = $this->ids('units');
+        $p = $this->product('Water', [
+            ['unit_id' => $this->units['Piece'], 'is_base' => true, 'factor' => 1, 'selling_price' => '1.15', 'wholesale_price' => '1.00', 'barcode' => '111'],
+            ['unit_id' => $this->units['Carton'], 'is_base' => false, 'factor' => 24, 'selling_price' => '23.00', 'barcode' => '222'],
+        ]);
+        [$this->product, $this->piece, $this->carton] = [$p['id'], $p['units'][0]['id'], $p['units'][1]['id']];
+    }
+
+    private function send(string $method, string $path, array $data = [], ?string $token = null): TestResponse
+    {
+        return $this->api('alpha.localhost', $method, $path, $data, $token ?? $this->owner);
+    }
+
+    private function ids(string $path): array
+    {
+        return array_column($this->send('GET', "$path?company_id=$this->company&all=1")->json('data'), 'id', 'name');
+    }
+
+    private function product(string $name, array $units, array $more = []): array
+    {
+        return $this->send('POST', 'products', [
+            'company_id' => $this->company, 'name' => $name, 'type' => 'stock', 'category_id' => $this->ids('categories')['General'], 'tax_group_id' => $this->ids('tax-groups')['VAT 15%'],
+            'price_includes_tax' => true, 'cost_price' => '0.50', 'units' => $units, ...$more,
+        ])->assertCreated()->json();
+    }
+
+    private function stock(string $quantity, ?string $cost = null, string $type = 'opening', ?int $product = null): TestResponse
+    {
+        return $this->send('POST', 'stock/adjust', ['branch_id' => $this->branch, 'product_id' => $product ?? $this->product, 'quantity' => $quantity, 'type' => $type, 'unit_cost' => $cost]);
+    }
+
+    private function shift(?string $token = null, string $cash = '100'): int
+    {
+        return $this->send('POST', 'pos/shift', ['branch_id' => $this->branch, 'opening_cash' => $cash], $token)->assertCreated()->json('id');
+    }
+
+    private function sell(int $shift, array $lines, string $total, array $payments, array $more = [], ?string $token = null): TestResponse
+    {
+        return $this->send('POST', 'sales', [
+            'uuid' => (string) Str::uuid(), 'shift_id' => $shift, 'expected_total' => $total, 'payments' => array_map(fn ($m, $a) => ['method' => $m, 'amount' => $a], array_keys($payments), $payments),
+            'lines' => array_map(fn ($l) => ['product_unit_id' => $l[0], 'quantity' => $l[1], 'discount' => $l[2] ?? '0'], $lines), ...$more,
+        ], $token);
+    }
+
+    private function giveBack(int $sale, array $lines, array $more = [], ?string $token = null): TestResponse
+    {
+        return $this->send('POST', "sales/$sale/returns", ['uuid' => (string) Str::uuid(), 'reason' => 'Faulty', 'method' => 'cash',
+            'lines' => array_map(fn ($l) => ['sale_line_id' => $l[0], 'quantity' => $l[1], 'restock' => $l[2] ?? true], $lines), ...$more], $token);
+    }
+
+    private function balance(string $name): string
+    {
+        return array_column($this->send('GET', "accounts?company_id=$this->company&all=1")->json('data'), 'balance', 'name')[$name];
+    }
+
+    private function assertBalances(array $expected): void
+    {
+        $all = array_column($this->send('GET', "accounts?company_id=$this->company&all=1")->json('data'), 'balance', 'name');
+        foreach ($expected as $name => $amount) {
+            $this->assertEquals((float) $amount, (float) $all[$name], $name);
+        }
+        // Stock on the shelves and stock in the books are always the same amount.
+        $value = $this->t->run(fn () => (float) DB::table('stock_balances')->sum('value'));
+        $this->assertEquals($value, (float) $all['Merchandise Inventory'], 'stock value');
+    }
+
+    private function quantity(): float
+    {
+        return $this->send('GET', "stock?branch_id=$this->branch&search=Water")->json('data.0.quantity');
+    }
+
+    private function staff(string $name, string $role, ?int $branch = null): string
+    {
+        $this->t->run(function () use ($name, $role, $branch) {
+            $u = User::create(['name' => $name, 'username' => $name, 'employee_code' => $name, 'password' => self::PASSWORD]);
+            $u->assignments()->create(['role_id' => Role::where('name', $role)->first()->id, 'company_id' => $this->company, 'branch_id' => $branch ?? $this->branch]);
+        });
+
+        return $this->login('alpha', $name);
+    }
+
+    public function test_a_sale_records_money_stock_and_accounting(): void
+    {
+        $this->stock('100', '0.50')->assertCreated();
+        $this->assertBalances(['Merchandise Inventory' => 50, 'Opening Balances' => 50]);
+        $shift = $this->shift();
+
+        // 1 carton and 2 pieces, paid partly by card, with change from cash
+        $sale = $this->sell($shift, [[$this->carton, '1'], [$this->piece, '2']], '25.30', ['card' => '10', 'cash' => '20'])->assertCreated()
+            ->assertJsonPath('number', 'MAIN-INV-000001')->assertJsonPath('change', '4.700')->assertJsonPath('net', '22.000')->assertJsonPath('tax', '3.300');
+        $this->assertArrayNotHasKey('cost', $sale->json('lines.0'));
+        $this->assertSame(74.0, (float) $this->quantity());
+        $this->assertBalances(['Cash on Hand' => 15.3, 'Card Payments Clearing' => 10, 'Sales' => 22, 'VAT on Sales' => 3.3, 'Cost of Goods Sold' => 13, 'Merchandise Inventory' => 37]);
+        $this->send('GET', "sales/summary?company_id=$this->company")->assertJsonPath('count', 1)->assertJsonPath('sales', '25.300');
+    }
+
+    public function test_sending_a_sale_twice_records_it_once(): void
+    {
+        $this->stock('10');
+        $shift = $this->shift();
+        $uuid = ['uuid' => (string) Str::uuid()];
+        $first = $this->sell($shift, [[$this->piece, '1']], '1.15', ['cash' => '1.15'], $uuid)->assertCreated()->json('id');
+        $this->send('POST', "shifts/$shift/close", ['counted_cash' => '101.15'])->assertOk();
+        $this->assertSame($first, $this->sell($shift, [[$this->piece, '1']], '1.15', ['cash' => '1.15'], $uuid)->assertCreated()->json('id'));
+        $this->assertSame(9.0, (float) $this->quantity());
+        $this->assertBalances(['Sales' => 1]);
+    }
+
+    public function test_refused_sales_leave_no_trace(): void
+    {
+        $this->stock('5');
+        $shift = $this->shift();
+        $this->sell($shift, [[$this->piece, '6']], '6.90', ['cash' => '6.90'])->assertJsonPath('code', 'out_of_stock');
+        $this->sell($shift, [[$this->piece, '3'], [$this->piece, '3']], '6.90', ['cash' => '6.90'])->assertJsonPath('code', 'out_of_stock');
+        $this->sell($shift, [[$this->piece, '1']], '1.00', ['cash' => '1'])->assertStatus(409)->assertJsonPath('code', 'price_changed');
+        $this->sell($shift, [[$this->piece, '1.5']], '1.73', ['cash' => '2'])->assertJsonPath('code', 'invalid_quantity');
+        $this->sell($shift, [[$this->piece, '1']], '1.15', ['cash' => '1'])->assertJsonPath('code', 'underpaid');
+        $this->sell($shift, [[$this->piece, '1']], '1.15', ['card' => '2'])->assertJsonPath('code', 'overpaid');
+        $this->sell($shift, [[$this->piece, '1', '5']], '0', ['cash' => '0'])->assertJsonPath('code', 'invalid_discount');
+        $this->sell($shift, [[$this->piece, '1']], '1.15', ['credit' => '1.15'])->assertJsonPath('code', 'no_credit');
+        $this->assertSame(5.0, (float) $this->quantity());
+        $this->assertBalances(['Sales' => 0, 'Cash on Hand' => 0]);
+        $this->sell($shift, [[$this->piece, '1']], '1.15', ['cash' => '2'])->assertJsonPath('number', 'MAIN-INV-000001'); // no gap in the numbers
+    }
+
+    public function test_discounts_spread_over_lines_and_need_permission(): void
+    {
+        $this->stock('100', '0.50');
+        $shift = $this->shift();
+        // 23.00 + 1.15 - 4.15 = 20.00 including VAT
+        $this->sell($shift, [[$this->carton, '1'], [$this->piece, '1']], '20.00', ['cash' => '20'], ['discount' => '4.15'])->assertCreated()->assertJsonPath('discount', '4.150')->assertJsonPath('total', '20.000');
+        $this->assertBalances(['Sales' => 21, 'Cash on Hand' => 20]);
+        $this->assertEqualsWithDelta(21 - (20 - (float) $this->balance('VAT on Sales')), -(float) $this->balance('Sales Discounts'), 0.0001);
+
+        $cashier = $this->staff('cash', 'Cashier');
+        $mine = $this->shift($cashier);
+        $this->sell($mine, [[$this->piece, '1']], '1.00', ['cash' => '1'], ['discount' => '0.15'], $cashier)->assertForbidden();
+        $this->sell($mine, [[$this->piece, '1']], '1.15', ['cash' => '2'], [], $cashier)->assertCreated();
+    }
+
+    public function test_credit_sales_respect_the_limit_and_wholesale_prices(): void
+    {
+        $this->stock('100', '0.50');
+        $shift = $this->shift();
+        $customer = $this->send('POST', 'customers', ['company_id' => $this->company, 'name' => 'Shop', 'type' => 'B2B', 'price_level' => 'wholesale', 'credit_limit' => '15'])->json('id');
+        $sale = $this->sell($shift, [[$this->piece, '10']], '10.00', ['credit' => '10'], ['customer_id' => $customer])->assertCreated();
+        $this->sell($shift, [[$this->piece, '10']], '10.00', ['credit' => '10'], ['customer_id' => $customer])->assertJsonPath('code', 'credit_limit');
+        $this->assertBalances(['Accounts Receivable' => 10]);
+
+        // Goods that were never paid for lower the debt. No cash leaves the drawer.
+        $this->giveBack($sale->json('id'), [[$sale->json('lines.0.id'), '4']])->assertCreated();
+        $this->assertBalances(['Accounts Receivable' => 6, 'Cash on Hand' => 0]);
+    }
+
+    public function test_returns_in_parts_add_up_exactly(): void
+    {
+        $this->stock('100', '0.50');
+        $shift = $this->shift();
+        $sale = $this->sell($shift, [[$this->piece, '3']], '3.00', ['cash' => '3'], ['discount' => '0.45'])->assertCreated();
+        [$id, $line] = [$sale->json('id'), $sale->json('lines.0.id')];
+        foreach ([1, 2] as $_) {
+            $this->giveBack($id, [[$line, '1']])->assertCreated();
+        }
+        $this->giveBack($id, [[$line, '2']])->assertJsonPath('code', 'too_many');
+        $this->giveBack($id, [[$line, '0.5']])->assertJsonPath('code', 'invalid_quantity');
+        $this->giveBack($id, [[$line, '1', false]])->assertCreated(); // damaged: money back, but not back on the shelf
+        $this->assertSame(99.0, (float) $this->quantity());
+        $this->assertBalances(['Cash on Hand' => 0, 'VAT on Sales' => 0, 'Cost of Goods Sold' => 0.5]);
+        $this->assertEqualsWithDelta(0, (float) $this->balance('Sales') + (float) $this->balance('Sales Returns') + (float) $this->balance('Sales Discounts'), 0.0001);
+        $this->send('GET', "sale-returns?company_id=$this->company")->assertJsonPath('total', 3);
+
+        $uuid = ['uuid' => (string) Str::uuid()];
+        $other = $this->sell($shift, [[$this->piece, '2']], '2.30', ['card' => '2.30'])->json();
+        $a = $this->giveBack($other['id'], [[$other['lines'][0]['id'], '1']], $uuid)->json('id');
+        $this->assertSame($a, $this->giveBack($other['id'], [[$other['lines'][0]['id'], '1']], $uuid)->json('id'));
+        $this->giveBack($other['id'], [[$line, '1']])->assertJsonPath('code', 'invalid_line');
+    }
+
+    public function test_shifts_count_the_drawer(): void
+    {
+        $this->stock('100');
+        $cashier = $this->staff('cash', 'Cashier');
+        $shift = $this->shift($cashier, '50');
+        $this->send('POST', 'pos/shift', ['branch_id' => $this->branch, 'opening_cash' => '1'], $cashier)->assertJsonPath('code', 'shift_open');
+        $this->sell($shift, [[$this->carton, '1']], '23.00', ['cash' => '50'], [], $cashier)->assertCreated();
+        $this->sell($shift, [[$this->carton, '1']], '23.00', ['card' => '23'], [], $cashier)->assertCreated();
+        $other = $this->staff('cash2', 'Cashier');
+        $this->send('POST', "shifts/$shift/close", ['counted_cash' => '1'], $other)->assertForbidden();
+        $this->send('POST', "shifts/$shift/close", ['counted_cash' => '72'], $cashier)->assertOk()->assertJsonPath('expected_cash', '73.000');
+        $this->assertBalances(['Cash on Hand' => 22, 'Cash Over or Short' => 1]);
+        $this->sell($shift, [[$this->piece, '1']], '1.15', ['cash' => '2'], [], $cashier)->assertJsonPath('code', 'no_shift');
+    }
+
+    public function test_staff_see_and_do_only_what_their_role_allows(): void
+    {
+        $this->stock('100');
+        $cashier = $this->staff('cash', 'Cashier');
+        $colleague = $this->staff('cash2', 'Cashier');
+        $manager = $this->staff('mgr', 'Branch Manager');
+        $accountant = $this->staff('acc', 'Accountant');
+        $second = $this->send('POST', 'branches', ['company_id' => $this->company, 'code' => 'TWO', 'name' => 'Two'])->json('id');
+        $elsewhere = $this->staff('mgr2', 'Branch Manager', $second);
+
+        $sale = $this->sell($this->shift($cashier), [[$this->piece, '1']], '1.15', ['cash' => '2'], [], $cashier)->json();
+        $seen = fn (string $token) => $this->send('GET', "sales?company_id=$this->company", [], $token)->assertOk()->json('total');
+        $this->assertSame([1, 0, 1, 0, 1], [$seen($cashier), $seen($colleague), $seen($manager), $seen($elsewhere), $seen($this->owner)]);
+        $this->send('GET', "sales/{$sale['id']}", [], $colleague)->assertNotFound();
+        $this->send('GET', 'sales/summary?company_id='.$this->company, [], $colleague)->assertJsonPath('count', 0);
+
+        $back = [[$sale['lines'][0]['id'], '1']];
+        $this->giveBack($sale['id'], $back, [], $cashier)->assertForbidden();
+        $this->giveBack($sale['id'], $back, [], $elsewhere)->assertForbidden();
+        $this->giveBack($sale['id'], $back, [], $manager)->assertJsonPath('code', 'no_shift');
+        $this->shift($manager);
+        $this->giveBack($sale['id'], $back, [], $manager)->assertCreated();
+
+        $this->send('POST', 'pos/shift', ['branch_id' => $second, 'opening_cash' => '0'], $colleague)->assertForbidden();
+        $this->send('POST', 'pos/shift', ['branch_id' => $this->branch, 'opening_cash' => '0'], $accountant)->assertForbidden();
+        $this->send('GET', "stock?branch_id=$this->branch", [], $cashier)->assertForbidden();
+        $this->send('GET', "shifts?company_id=$this->company", [], $cashier)->assertForbidden();
+        $this->send('GET', "stock?branch_id=$this->branch", [], $manager)->assertOk()->assertJsonPath('can_adjust', false);
+        $this->send('POST', 'stock/adjust', ['branch_id' => $this->branch, 'product_id' => $this->product, 'quantity' => 1, 'type' => 'count'], $manager)->assertForbidden();
+    }
+
+    public function test_held_bills_and_the_catalog(): void
+    {
+        $this->stock('7');
+        $a = $this->staff('a', 'Cashier');
+        $b = $this->staff('b', 'Cashier');
+        $this->send('GET', 'pos/catalog', [], $a)->assertJsonPath('code', 'no_shift');
+        $this->shift($a);
+        $this->shift($b);
+        $catalog = $this->send('GET', 'pos/catalog', [], $a)->assertOk()->assertJsonPath('products.0.units.1.barcode', '222');
+        $this->assertEquals(7, $catalog->json('products.0.stock'));
+        $this->assertStringNotContainsString('cost', $catalog->content());
+
+        $id = $this->send('POST', 'pos/held-bills', ['label' => 'Blue shirt', 'cart' => ['lines' => [['product_unit_id' => $this->piece, 'quantity' => '2', 'discount' => '']]]], $a)->assertCreated()->json('id');
+        $this->send('GET', 'pos/held-bills', [], $b)->assertJsonPath('data.0.items', 1);
+        $this->send('POST', "pos/held-bills/$id/resume", [], $b)->assertOk()->assertJsonPath('lines.0.quantity', '2');
+        $this->send('POST', "pos/held-bills/$id/resume", [], $a)->assertNotFound();
+    }
+
+    public function test_stock_is_valued_at_average_cost_and_empties_to_zero(): void
+    {
+        $this->stock('3', '1')->assertCreated();
+        $this->stock('6', '2', 'count')->assertCreated(); // three more at 2: nine in total for six
+        $this->assertBalances(['Merchandise Inventory' => 9]);
+        $this->stock('5', null, 'damage')->assertCreated();
+        $this->assertBalances(['Merchandise Inventory' => 7.5, 'Stock Losses and Adjustments' => -4.5]);
+        $this->stock('6', null, 'damage')->assertJsonPath('code', 'invalid_quantity');
+        $this->stock('0', null, 'count')->assertCreated();
+        $this->assertBalances(['Merchandise Inventory' => 0]);
+
+        $units = fn (string $unit) => ['company_id' => $this->company, 'name' => 'Water', 'type' => 'stock', 'category_id' => $this->ids('categories')['General'], 'tax_group_id' => $this->ids('tax-groups')['VAT 15%'],
+            'price_includes_tax' => true, 'units' => [['unit_id' => $this->units[$unit], 'is_base' => true, 'factor' => 1, 'selling_price' => '1.15']]];
+        $this->send('PUT', "products/$this->product", $units('Box'))->assertJsonValidationErrorFor('units');
+        $this->send('PUT', "products/$this->product", $units('Piece'))->assertOk();
+    }
+
+    public function test_finished_records_cannot_be_changed_in_the_database(): void
+    {
+        $this->stock('5');
+        $this->sell($this->shift(), [[$this->piece, '1']], '1.15', ['cash' => '2'])->assertCreated();
+        $this->t->run(function () {
+            foreach (['sales' => 'total', 'sale_lines' => 'total', 'sale_payments' => 'amount', 'inventory_movements' => 'value'] as $table => $column) {
+                foreach ([fn () => DB::table($table)->update([$column => 99]), fn () => DB::table($table)->delete()] as $work) {
+                    try {
+                        $work();
+                        $this->fail("$table could be changed");
+                    } catch (QueryException $e) {
+                        $this->assertStringContainsString('cannot be changed', $e->getMessage());
+                    }
+                }
+            }
+            $this->assertSame(2, JournalEntry::count()); // opening stock and the sale
+        });
+    }
+
+    private function invoice(int $customer, array $lines, string $total, array $more = [], ?string $token = null): TestResponse
+    {
+        return $this->send('POST', 'sales-invoices', [
+            'uuid' => (string) Str::uuid(), 'branch_id' => $this->branch, 'customer_id' => $customer, 'expected_total' => $total,
+            'lines' => array_map(fn ($l) => ['product_unit_id' => $l[0], 'quantity' => $l[1], 'unit_price' => $l[2], 'discount' => $l[3] ?? '0'], $lines), ...$more,
+        ], $token);
+    }
+
+    public function test_an_office_invoice_is_sold_on_credit_and_paid_later(): void
+    {
+        $this->stock('100', '0.50')->assertCreated();
+        $customer = $this->send('POST', 'customers', ['company_id' => $this->company, 'name' => 'Hotel', 'type' => 'B2C', 'price_level' => 'retail', 'credit_limit' => '100'])->assertCreated()->json('id');
+        $due = now()->addDays(30)->toDateString();
+
+        // 2 cartons at a special price; no shift is open
+        $uuid = (string) Str::uuid();
+        $body = ['uuid' => $uuid, 'due_date' => $due, 'reference' => 'PO-9', 'payment' => ['method' => 'bank', 'amount' => '6']];
+        $id = $this->invoice($customer, [[$this->carton, '2', '23.00']], '46', $body)->assertCreated()->json('id');
+        $this->assertSame($id, $this->invoice($customer, [[$this->carton, '2', '23.00']], '46', $body)->assertCreated()->json('id'));
+        $this->assertSame(52.0, (float) $this->quantity());
+        $this->assertBalances(['Sales' => 40, 'VAT on Sales' => 6, 'Accounts Receivable' => 40, 'Cost of Goods Sold' => 24]);
+        $this->send('GET', "sales/$id")->assertOk()->assertJsonPath('due', '40.000')->assertJsonPath('is_invoice', true)->assertJsonPath('can_receive', true)->assertJsonPath('reference', 'PO-9');
+
+        // It is in the list of invoices, not in the list of till sales
+        $this->send('GET', "sales?company_id=$this->company&kind=invoice&unpaid=1")->assertJsonCount(1, 'data')->assertJsonPath('data.0.overdue', false);
+        $this->send('GET', "sales?company_id=$this->company&kind=till")->assertJsonCount(0, 'data');
+        $totals = "sales/totals?company_id=$this->company&kind=invoice";
+        $this->send('GET', $totals)->assertOk()->assertExactJson(['count' => 1, 'total' => '46.000', 'due' => '40.000', 'overdue' => '0.000']);
+        $this->send('GET', "$totals&status=open&period=today")->assertJsonPath('count', 1);
+        $this->send('GET', "$totals&status=paid")->assertJsonPath('count', 0);
+        $this->send('GET', "$totals&status=overdue")->assertJsonPath('count', 0);
+        $this->send('GET', "$totals&search=nobody")->assertJsonPath('count', 0)->assertJsonPath('total', '0.000');
+        $this->send('GET', "sales?company_id=$this->company&kind=invoice&status=late")->assertStatus(422);
+        $this->send('GET', "sales-invoices/customers?branch_id=$this->branch&search=Hotel")->assertJsonPath('data.0.owed', '40.000');
+        $this->send('GET', "sales-invoices/products?branch_id=$this->branch&search=222")->assertJsonPath('data.0.units.1.selling_price', '23.000');
+
+        // Paid in two parts, the first one sent twice
+        $pay = ['uuid' => (string) Str::uuid(), 'method' => 'bank', 'amount' => '15', 'paid_on' => now()->toDateString()];
+        $this->send('POST', "sales/$id/payments", $pay)->assertCreated();
+        $this->send('POST', "sales/$id/payments", $pay)->assertCreated();
+        $this->send('POST', "sales/$id/payments", ['uuid' => (string) Str::uuid(), 'amount' => '25.01'] + $pay)->assertStatus(422)->assertJsonPath('message', 'Only 25.00 is still to be paid.');
+        $this->assertBalances(['Accounts Receivable' => 25]);
+
+        // A return first lowers what is still owed, then gives money back
+        $line = $this->send('GET', "sales/$id")->json('lines.0.id');
+        $this->giveBack($id, [[$line, '1']], ['method' => 'bank'])->assertCreated();
+        $this->assertBalances(['Accounts Receivable' => 2]);
+        $this->send('POST', "sales/$id/payments", ['uuid' => (string) Str::uuid(), 'amount' => '2', 'method' => 'cash'] + $pay)->assertCreated();
+        $this->assertBalances(['Accounts Receivable' => 0, 'Cash on Hand' => 2]);
+        $this->send('GET', "sales/$id")->assertJsonPath('due', '0.000')->assertJsonPath('can_receive', false)->assertJsonCount(3, 'received');
+        $this->send('GET', "sales?company_id=$this->company&kind=invoice&status=paid")->assertJsonCount(1, 'data');
+        $this->send('GET', "sales/totals?company_id=$this->company&kind=invoice")->assertJsonPath('due', '0.000');
+        $this->send('POST', "sales/$id/payments", ['uuid' => (string) Str::uuid(), 'amount' => '1'] + $pay)->assertStatus(422);
+    }
+
+    public function test_salesperson_terms_delivery_charge_and_credit_days(): void
+    {
+        $this->stock('100', '0.50')->assertCreated();
+        $customer = $this->send('POST', 'customers', ['company_id' => $this->company, 'name' => 'Hotel', 'type' => 'B2C', 'price_level' => 'retail', 'credit_limit' => '100', 'credit_days' => 15])->assertCreated()->assertJsonPath('credit_days', 15)->json('id');
+        $rep = $this->staff('rep', 'Sales Executive');
+        $options = $this->send('GET', "sales-invoices/options?branch_id=$this->branch", [], $rep)->assertOk();
+        $seller = array_column($options->json('sellers'), 'id', 'name')['rep'];
+        $delivery = $options->json('delivery.units.0.id');
+        $this->assertNotNull($delivery);
+
+        $id = $this->invoice($customer, [[$this->piece, '10', '1.15'], [$delivery, '1', '23']], '34.50', ['salesperson_id' => $seller, 'terms' => 'No returns after 7 days'])->assertCreated()->json('id');
+        $today = now('Asia/Riyadh');
+        $sale = $this->send('GET', "sales/$id")->assertJsonPath('salesperson', 'rep')->assertJsonPath('terms', 'No returns after 7 days')->assertJsonPath('due_date', $today->copy()->addDays(15)->toDateString())->assertJsonPath('tax', '4.500');
+        $this->assertBalances(['Sales' => 30, 'VAT on Sales' => 4.5, 'Accounts Receivable' => 34.5, 'Cost of Goods Sold' => 5]);
+        $report = $this->send('GET', "reports/sales?company_id=$this->company&by=user&from=2026-01-01&to=".$today->toDateString())->assertOk();
+        $this->assertSame(['rep'], array_column($report->json('rows'), 'name'));
+
+        // The charge can be given back like any product, without touching stock
+        $this->giveBack($id, [[$sale->json('lines.1.id'), '1']], ['method' => 'bank'])->assertCreated()->assertJsonPath('total', '23.000');
+        $this->assertBalances(['Accounts Receivable' => 11.5]);
+
+        $this->invoice($customer, [[$this->piece, '1', '1.15']], '1.15', ['salesperson_id' => 999999])->assertStatus(422);
+        // Without a price of its own the delivery charge is not on the till
+        $this->shift();
+        $this->assertNotContains('Delivery charge', array_column($this->send('GET', 'pos/catalog')->json('products'), 'name'));
+
+        // An order remembers both, and the invoice for its delivery note may add the delivery charge but nothing else
+        $order = $this->send('POST', 'sales-documents', ['type' => 'order', 'uuid' => (string) Str::uuid(), 'branch_id' => $this->branch, 'customer_id' => $customer, 'document_date' => $today->toDateString(), 'terms' => 'Ex works', 'salesperson_id' => $seller,
+            'expected_total' => '11.50', 'lines' => [['product_unit_id' => $this->piece, 'quantity' => '10', 'unit_price' => '1.15']]])->assertCreated()->json('id');
+        $line = $this->send('GET', "sales-documents/$order")->assertJsonPath('salesperson', 'rep')->json('lines.0.id');
+        $this->send('GET', "sales-documents/$order/form")->assertJsonPath('terms', 'Ex works')->assertJsonPath('salesperson_id', $seller);
+        $note = $this->send('POST', "sales-documents/$order/deliveries", ['uuid' => (string) Str::uuid(), 'lines' => [['line_id' => $line, 'quantity' => '10']]])->assertCreated()->json('id');
+        $this->invoice($customer, [[$this->piece, '10', '1.15'], [$this->carton, '1', '23']], '34.50', ['delivery_id' => $note])->assertStatus(422);
+        $this->invoice($customer, [[$this->piece, '10', '1.15'], [$delivery, '1', '23']], '34.50', ['delivery_id' => $note])->assertCreated();
+        $this->assertSame(80.0, (float) $this->quantity());
+    }
+
+    public function test_a_credit_note_lowers_the_price_and_later_returns_follow_it(): void
+    {
+        $this->stock('100', '0.50')->assertCreated();
+        $customer = $this->send('POST', 'customers', ['company_id' => $this->company, 'name' => 'Hotel', 'type' => 'B2C', 'price_level' => 'retail', 'credit_limit' => '100'])->assertCreated()->json('id');
+        $id = $this->invoice($customer, [[$this->piece, '10', '1.15']], '11.50')->assertCreated()->json('id');
+        $line = $this->send('GET', "sales/$id")->json('lines.0.id');
+        $note = fn (string $amount, ?string $token = null, ?string $uuid = null) => $this->send('POST', "sales/$id/credit-notes", ['uuid' => $uuid ?? (string) Str::uuid(), 'reason' => 'Late delivery', 'method' => 'bank', 'lines' => [['sale_line_id' => $line, 'amount' => $amount]]], $token);
+
+        $note('2.30', $this->staff('rep', 'Sales Executive'))->assertForbidden();
+        $note('11.51')->assertStatus(422);
+        $uuid = (string) Str::uuid();
+        $first = $note('2.30', null, $uuid)->assertCreated()->assertJsonPath('total', '2.300')->json('id');
+        $this->assertSame($first, $note('2.30', null, $uuid)->assertCreated()->json('id'));
+        // The goods stay with the customer: stock and cost do not move
+        $this->assertBalances(['Sales Discounts' => -2, 'Sales Returns' => 0, 'VAT on Sales' => 1.2, 'Accounts Receivable' => 9.2, 'Cost of Goods Sold' => 5]);
+        $this->assertSame(90.0, (float) $this->quantity());
+        $this->send('GET', "sale-returns/$first")->assertJsonPath('kind', 'note')->assertJsonPath('sale.lines.0.credited', '2.300')->assertJsonPath('sale.lines.0.returned', '0.000');
+        $this->send('GET', "sale-returns?company_id=$this->company&kind=note")->assertJsonCount(1, 'data');
+        $this->send('GET', "sale-returns?company_id=$this->company&kind=return")->assertJsonCount(0, 'data');
+
+        // 3 of 10 come back at the lowered price, another 0.44 off, then the rest: together exactly the bill
+        $this->giveBack($id, [[$line, '3']], ['method' => 'bank'])->assertCreated()->assertJsonPath('total', '2.760');
+        $note('6.45')->assertStatus(422);
+        $note('0.44')->assertCreated();
+        $this->giveBack($id, [[$line, '7']], ['method' => 'bank'])->assertCreated()->assertJsonPath('total', '6.000');
+        $this->assertBalances(['Accounts Receivable' => 0, 'VAT on Sales' => 0, 'Cost of Goods Sold' => 0]);
+        $vat = $this->send('GET', "reports/vat?company_id=$this->company&from=2026-01-01&to=".now('Asia/Riyadh')->toDateString())->json('totals');
+        $this->assertSame('0.000', $vat['output']);
+    }
+
+    public function test_office_invoice_rules(): void
+    {
+        $this->stock('100', '0.50')->assertCreated();
+        $walkIn = $this->ids('customers')['Walk-in Customer'];
+        $cash = fn (string $amount) => ['payment' => ['method' => 'cash', 'amount' => $amount]];
+        $this->invoice($walkIn, [[$this->piece, '10', '1.15']], '11.50')->assertStatus(422); // a stranger gets no credit
+        $this->invoice($walkIn, [[$this->piece, '10', '1.15']], '11.50', $cash('12'))->assertStatus(422);
+        $this->invoice($walkIn, [[$this->piece, '10', '1.15']], '11.00', $cash('11'))->assertStatus(409);
+        $this->invoice($walkIn, [[$this->piece, '101', '1.15']], '116.15', $cash('116.15'))->assertStatus(422);
+
+        // A cashier cannot write invoices, because that cash would not be counted in the drawer.
+        $cashier = $this->staff('till', 'Cashier');
+        $this->invoice($walkIn, [[$this->piece, '10', '1.15']], '11.50', $cash('11.50'), $cashier)->assertForbidden();
+        $this->send('GET', "sales-invoices/products?branch_id=$this->branch", [], $cashier)->assertForbidden();
+
+        // A salesperson can, but neither below the usual price nor taking money.
+        $sales = $this->staff('rep', 'Sales Executive');
+        $customer = $this->send('POST', 'customers', ['company_id' => $this->company, 'name' => 'Hotel', 'type' => 'B2C', 'price_level' => 'retail', 'credit_limit' => '100'])->json('id');
+        $this->invoice($customer, [[$this->piece, '10', '1.00']], '10', [], $sales)->assertForbidden();
+        $this->invoice($customer, [[$this->piece, '10', '1.15', '1']], '10.50', [], $sales)->assertForbidden();
+        $this->invoice($customer, [[$this->piece, '10', '1.15']], '10.50', ['discount' => '1'], $sales)->assertForbidden();
+        $this->invoice($customer, [[$this->piece, '10', '1.15']], '11.50', $cash('1'), $sales)->assertForbidden();
+        $id = $this->invoice($customer, [[$this->piece, '10', '1.15']], '11.50', [], $sales)->assertCreated()->json('id');
+        $this->send('POST', "sales/$id/payments", ['uuid' => (string) Str::uuid(), 'method' => 'cash', 'amount' => '1', 'paid_on' => now()->toDateString()], $sales)->assertForbidden();
+        $this->invoice($walkIn, [[$this->piece, '2', '1.00']], '2', $cash('2'))->assertCreated(); // the owner may change the price
+    }
+}

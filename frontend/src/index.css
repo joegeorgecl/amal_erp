@@ -1,0 +1,55 @@
+@import 'tailwindcss';
+
+/* Change these to rebrand the whole application. */
+@theme {
+  --color-brand: #0d9488;
+  --color-brand-dark: #0f766e;
+  --color-brand-soft: #f0fdfa;
+  --color-brand-line: #ccfbf1;
+  /* Sidebar and page background. */
+  --color-side: #0f2e2e;
+  --color-side-hover: #1c4342;
+  --color-side-text: #cfe3e0;
+  --color-side-muted: #6fa39b;
+  --color-canvas: #f4f6f8;
+  --font-sans: 'Segoe UI', 'Noto Sans', 'Noto Sans Arabic', Tahoma, system-ui, sans-serif;
+}
+
+body {
+  @apply bg-canvas text-slate-900 antialiased;
+}
+button:not(:disabled) {
+  cursor: pointer;
+}
+
+.print-area {
+  display: none;
+}
+@media print {
+  @page {
+    margin: 3mm;
+  }
+  body {
+    background: white;
+  }
+  body > *:not(.print-area) {
+    display: none !important;
+  }
+  .print-area {
+    display: block;
+  }
+  @page a4 {
+    size: A4;
+    margin: 12mm;
+  }
+  .print-a4 {
+    page: a4;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+}
+
+.side-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-side-hover) transparent;
+}

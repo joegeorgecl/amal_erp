@@ -1,0 +1,286 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Languages, LayoutGrid, Minus, Pause, Plus, ReceiptText, Search, Trash2, User, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { Link } from 'react-router'
+import { Button, ErrorNote, Field, Input, Select, Sheet } from '../../components/ui'
+import { api, readError } from '../../lib/api'
+import { amount, decimalsOf, plain } from '../../lib/countries'
+import { useI18n } from '../../lib/i18n'
+import { calculate, discountAmount, scale, unscale } from './cart'
+import { Payment } from './Payment'
+import { MenuLink } from './MenuLink'
+import { PrintButton, Receipt } from './Receipt'
+import type { Catalog, ClosedShift, PosCustomer, PosProduct, PosUnit, SaleDetail, Shift } from './types'
+
+type Line = { unit: number; quantity: string; discount: string }
+type Cart = { lines: Line[]; customer: PosCustomer | null; discount: string }
+export type SalePayload = { uuid: string; [key: string]: unknown }
+const empty: Cart = { lines: [], customer: null, discount: '' }
+
+export function Till({ shift, home, onClosed }: { shift: Shift; home: string; onClosed: (s: ClosedShift) => void }) {
+  const { t, lang, toggle } = useI18n()
+  const client = useQueryClient()
+  const currency = shift.company.currency
+  const places = decimalsOf(currency)
+  const store = `till-${shift.id}`
+  const { data: catalog, error: loadError } = useQuery({ queryKey: ['pos', 'catalog', shift.id], staleTime: 60_000, refetchInterval: 120_000, queryFn: async () => (await api.get<Catalog>('pos/catalog')).data })
+
+  // Kept in the browser, so a refresh or power cut does not lose the bill being made.
+  const [saved] = useState(() => JSON.parse(localStorage.getItem(store) ?? 'null') as { cart: Cart; pending: SalePayload | null } | null)
+  const [cart, setCart] = useState<Cart>(saved?.cart ?? empty)
+  const [pending, setPending] = useState<SalePayload | null>(saved?.pending ?? null)
+  useEffect(() => localStorage.setItem(store, JSON.stringify({ cart, pending })), [store, cart, pending])
+
+  const [search, setSearch] = useState('')
+  const [category, setCategory] = useState(0)
+  const [notice, setNotice] = useState('')
+  const [dialog, setDialog] = useState<'pay' | 'customer' | 'held' | 'hold' | 'close' | null>(null)
+  const [done, setDone] = useState<SaleDetail | null>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const name = (r: { name: string; name_ar: string | null }) => (lang === 'ar' && r.name_ar) || r.name
+
+  const units = useMemo(() => new Map(catalog?.products.flatMap((p) => p.units.map((u) => [u.id, { product: p, unit: u }] as const))), [catalog])
+  const price = (u: PosUnit) => (cart.customer?.price_level === 'wholesale' && u.wholesale_price) || u.price
+  const rows = cart.lines.flatMap((line, index) => { const found = units.get(line.unit); return found ? [{ line, index, ...found }] : [] })
+  const calcLines = rows.map(({ line, product, unit }) => {
+    const gross = calculate([{ price: price(unit), quantity: line.quantity, discount: '0', rate: '0', includesTax: true }], '0', places).total
+    return { price: price(unit), quantity: line.quantity, discount: discountAmount(line.discount, gross, places), rate: product.tax_rate, includesTax: product.includes_tax }
+  })
+  const base = calculate(calcLines, '0', places)
+  const billDiscount = discountAmount(cart.discount, base.discountable, places)
+  const totals = calculate(calcLines, billDiscount, places)
+  const ready = rows.length > 0 && totals.valid && rows.every((r) => scale(r.line.quantity, 3) > 0n)
+  const money = (v: bigint) => amount(currency, unscale(v, places))
+
+  const change = (index: number, patch: Partial<Line>) => setCart((c) => ({ ...c, lines: c.lines.map((l, i) => (i === index ? { ...l, ...patch } : l)) }))
+  const step = (index: number, by: bigint) => {
+    const next = scale(cart.lines[index].quantity, 3) + by
+    if (next > 0n) change(index, { quantity: plain(unscale(next, 3)) })
+  }
+  const add = (unit: PosUnit) => {
+    setNotice('')
+    setCart((c) => {
+      const i = c.lines.findIndex((l) => l.unit === unit.id)
+      return i < 0
+        ? { ...c, lines: [...c.lines, { unit: unit.id, quantity: '1', discount: '' }] }
+        : { ...c, lines: c.lines.map((l, j) => (j === i ? { ...l, quantity: plain(unscale(scale(l.quantity, 3) + 1000n, 3)) } : l)) }
+    })
+  }
+
+  const query = search.trim().toLowerCase()
+  const shown = useMemo(() => {
+    const inside = new Set([category])
+    for (let size = 0; size !== inside.size;) { size = inside.size; catalog?.categories.forEach((c) => c.parent_id !== null && inside.has(c.parent_id) && inside.add(c.id)) }
+    return (catalog?.products ?? []).filter((p) => query
+      ? `${p.name} ${p.name_ar ?? ''} ${p.sku}`.toLowerCase().includes(query) || p.units.some((u) => u.barcode === query)
+      : !category || inside.has(p.category_id)).slice(0, 120)
+  }, [catalog, query, category])
+
+  // A scanner types the code and presses Enter.
+  const scan = (e: FormEvent) => {
+    e.preventDefault()
+    if (!query) return
+    const exact = [...units.values()].find(({ unit }) => unit.barcode?.toLowerCase() === query) ?? (() => { const p = catalog?.products.find((x) => x.sku.toLowerCase() === query); return p && { product: p, unit: p.units[0] } })()
+    const hit = exact?.unit ?? (shown.length === 1 ? shown[0].units[0] : null)
+    if (hit) { add(hit); setSearch('') } else { setNotice(`${t('Not found')}: ${search}`); input.current?.select() }
+  }
+
+  const finish = (sale: SaleDetail) => {
+    setPending(null); setCart(empty); setDialog(null); setDone(sale); setNotice('')
+    void client.invalidateQueries({ queryKey: ['pos', 'catalog'] })
+  }
+  // Prices or stock changed on the server: show the new figures before taking money again.
+  const stale = (message: string) => { setDialog(null); setNotice(message); void client.invalidateQueries({ queryKey: ['pos', 'catalog'] }) }
+  const pay = () => { if (ready && !pending) setDialog('pay') }
+
+  const paying = dialog === 'pay' || !!pending
+  const busy = !!dialog || !!done || !!pending
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'F3' || e.key === 'F4' || e.key === 'F2') e.preventDefault()
+      if (busy) return
+      if (e.key === 'F2') input.current?.focus()
+      else if (e.key === 'F3') pay()
+      else if (e.key === 'F4' && shift.can.hold && rows.length) setDialog('hold')
+      // Scans also work when no field has the focus.
+      else if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey && e.key !== ' ' && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement)) input.current?.focus()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
+
+  if (loadError && !catalog) return <div className="p-8"><ErrorNote message={readError(loadError).message} /></div>
+  return (
+    <div className="flex h-screen flex-col">
+      <header className="flex h-14 shrink-0 items-center gap-2 px-4 text-sm">
+        <MenuLink to={home} />
+        <span className="truncate px-2 font-semibold">{name(shift.branch)}</span>
+        <Link to="/sales" className="ms-auto flex items-center gap-1.5 rounded-md px-3 py-2 hover:bg-white"><ReceiptText size={16} /> {t('Sales')}</Link>
+        {shift.can.hold && <button type="button" onClick={() => setDialog('held')} className="flex items-center gap-1.5 rounded-md px-3 py-2 hover:bg-white"><Pause size={16} /> {t('Held bills')}</button>}
+        <button type="button" onClick={toggle} className="flex items-center gap-1.5 rounded-md px-3 py-2 hover:bg-white"><Languages size={16} /> {lang === 'en' ? 'العربية' : 'English'}</button>
+        <Button onClick={() => setDialog('close')}>{t('Close shift')}</Button>
+      </header>
+      <div className="flex min-h-0 flex-1 flex-col gap-3 px-3 pb-3 md:flex-row">
+        <section className="flex min-h-0 min-w-0 flex-1 flex-col rounded-xl bg-white p-4">
+          <form onSubmit={scan} className="relative">
+            <Search size={18} className="absolute start-3 top-3.5 text-slate-400" />
+            <Input ref={input} autoFocus value={search} onChange={(e) => setSearch(e.target.value)} aria-label={t('Search')} placeholder={t('Scan a barcode or search (F2)')} className="h-12! ps-10 text-base!" />
+          </form>
+          <div className="my-3 flex shrink-0 gap-2 overflow-x-auto pb-1">
+            {[{ id: 0, name: 'All', name_ar: 'الكل' }, ...(catalog?.categories ?? [])].map((c) => (
+              <button key={c.id} type="button" aria-pressed={category === c.id} onClick={() => setCategory(c.id)} className={`rounded-full px-4 py-1.5 text-sm whitespace-nowrap ${category === c.id ? 'bg-brand text-white' : 'bg-brand-soft hover:bg-brand-line'}`}>{name(c)}</button>
+            ))}
+          </div>
+          <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-2 gap-2 overflow-y-auto lg:grid-cols-3 xl:grid-cols-4">
+            {shown.map((p) => <ProductCard key={p.id} product={p} name={name(p)} price={amount(currency, price(p.units[0]))} onAdd={() => add(p.units[0])} />)}
+            {catalog && !shown.length && <p className="col-span-full py-12 text-center text-sm text-slate-500">{t(catalog.products.length ? 'No product matches.' : 'No products yet. Add them under Masters.')}</p>}
+          </div>
+        </section>
+
+        <section className="flex min-h-0 w-full shrink-0 flex-col rounded-xl bg-white md:w-[22rem] lg:w-[26rem]">
+          <div className="flex items-center gap-2 border-b border-slate-200 p-3">
+            <button type="button" disabled={!shift.can.customers} onClick={() => setDialog('customer')} className="flex min-w-0 flex-1 items-center gap-2 rounded-md border border-slate-200 px-3 py-2 text-start text-sm font-medium hover:bg-slate-50">
+              <User size={16} className="shrink-0 text-brand" /> <span className="truncate">{name(cart.customer ?? catalog?.walk_in ?? { name: '…', name_ar: null })}</span>
+            </button>
+            {cart.customer && <button type="button" aria-label={t('Walk-in Customer')} onClick={() => setCart((c) => ({ ...c, customer: null }))} className="rounded p-2 text-slate-500 hover:bg-slate-100"><X size={16} /></button>}
+            {rows.length > 0 && <button type="button" aria-label={t('Clear bill')} title={t('Clear bill')} onClick={() => window.confirm(t('Clear bill') + '?') && setCart(empty)} className="rounded p-2 text-red-600 hover:bg-red-50"><Trash2 size={16} /></button>}
+          </div>
+          {notice && <div className="p-3 pb-0"><ErrorNote message={notice} /></div>}
+          <ul className="min-h-0 flex-1 overflow-y-auto">
+            {rows.map(({ line, index, product, unit }, i) => {
+              const wanted = rows.filter((r) => r.product.id === product.id).reduce((s, r) => s + Number(r.line.quantity) * r.unit.factor, 0)
+              return (
+                <li key={line.unit} className="space-y-2 border-b border-slate-100 p-3 text-sm">
+                  <div className="flex items-start justify-between gap-2"><span className="font-medium">{name(product)}</span><span dir="ltr" className="font-semibold">{money(totals.lines[i].gross - scale(calcLines[i].discount, places))}</span></div>
+                  <div className="flex items-center gap-1.5">
+                    <button type="button" aria-label={t('Less')} onClick={() => step(index, -1000n)} className="rounded-md border border-slate-200 p-2 hover:bg-slate-50"><Minus size={14} /></button>
+                    <Input aria-label={t('Quantity')} inputMode="decimal" value={line.quantity} onChange={(e) => /^\d{0,6}(\.\d{0,3})?$/.test(e.target.value) && (unit.decimals || !e.target.value.includes('.')) && change(index, { quantity: e.target.value })} className="h-9! w-16! px-1! text-center" />
+                    <button type="button" aria-label={t('More')} onClick={() => step(index, 1000n)} className="rounded-md border border-slate-200 p-2 hover:bg-slate-50"><Plus size={14} /></button>
+                    {product.units.length > 1
+                      ? <Select aria-label={t('Units')} value={unit.id} onChange={(e) => change(index, { unit: Number(e.target.value) })} className="h-9! w-auto! min-w-0 flex-1 px-2!">{product.units.filter((u) => u.id === unit.id || !cart.lines.some((l) => l.unit === u.id)).map((u) => <option key={u.id} value={u.id}>{name(u)}</option>)}</Select>
+                      : <span className="flex-1 truncate px-1 text-slate-500">{name(unit)}</span>}
+                    {shift.can.discount && <Input aria-label={t('Discount')} placeholder={t('Disc.')} value={line.discount} onChange={(e) => /^\d{0,9}(\.\d{0,3})?%?$/.test(e.target.value) && change(index, { discount: e.target.value })} className="h-9! w-16! px-2!" />}
+                    <button type="button" aria-label={t('Delete')} onClick={() => setCart((c) => ({ ...c, lines: c.lines.filter((_, j) => j !== index) }))} className="rounded p-2 text-red-600 hover:bg-red-50"><Trash2 size={14} /></button>
+                  </div>
+                  {product.stock !== null && wanted > product.stock && <p className="text-xs font-medium text-red-600">{t('In stock')}: {product.stock} {name(product.units[0])}</p>}
+                </li>
+              )
+            })}
+            {!rows.length && <li className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center text-sm text-slate-400"><LayoutGrid size={28} />{t('Scan or tap a product to start.')}</li>}
+          </ul>
+          <div className="space-y-1.5 border-t border-slate-200 p-4 text-sm">
+            {shift.can.discount && rows.length > 0 && <label className="flex items-center justify-between"><span>{t('Bill discount')}</span><Input placeholder="5 / 10%" value={cart.discount} onChange={(e) => /^\d{0,9}(\.\d{0,3})?%?$/.test(e.target.value) && setCart((c) => ({ ...c, discount: e.target.value }))} className="h-8! w-28! text-end" /></label>}
+            {!totals.valid && <p role="alert" className="text-xs text-red-600">{t('The discount is larger than the amount.')}</p>}
+            <p className="flex justify-between text-slate-500"><span>{t('Before tax')}</span><span dir="ltr">{money(totals.net)}</span></p>
+            <p className="flex justify-between text-slate-500"><span>{t('Tax')}</span><span dir="ltr">{money(totals.tax)}</span></p>
+            <p className="flex items-baseline justify-between pt-1 text-2xl font-bold"><span>{t('Total')}</span><span dir="ltr"><span className="text-sm">{currency}</span> {money(totals.total)}</span></p>
+            <div className="flex gap-2 pt-2">
+              {shift.can.hold && <Button disabled={!rows.length} onClick={() => setDialog('hold')} className="h-12!">{t('Hold')} (F4)</Button>}
+              <Button variant="primary" disabled={!ready} onClick={pay} className="h-12! flex-1 text-base!">{t('Pay')} (F3)</Button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {paying && (
+        <Payment currency={currency} total={totals.total} customer={cart.customer} pending={pending} onPending={setPending} onClose={() => setDialog(null)} onDone={finish} onStale={stale}
+          build={(payments) => ({
+            uuid: crypto.randomUUID(), shift_id: shift.id, customer_id: cart.customer?.id ?? null, discount: billDiscount, expected_total: unscale(totals.total, places), payments,
+            lines: rows.map(({ line, unit }, i) => ({ product_unit_id: unit.id, quantity: line.quantity, discount: calcLines[i].discount })),
+          })} />
+      )}
+      {dialog === 'customer' && <CustomerPicker onClose={() => setDialog(null)} onPick={(c) => { setCart((x) => ({ ...x, customer: c.id === catalog?.walk_in.id ? null : c })); setDialog(null) }} />}
+      {dialog === 'hold' && <HoldBill cart={cart} onClose={() => setDialog(null)} onHeld={() => { setCart(empty); setDialog(null) }} />}
+      {dialog === 'held' && <HeldBills blocked={rows.length > 0} onClose={() => setDialog(null)} onResume={(c) => { setCart(c); setDialog(null) }} />}
+      {dialog === 'close' && <CloseShift shift={shift} unfinished={rows.length > 0 || !!pending} onClose={() => setDialog(null)} onClosed={(s) => { localStorage.removeItem(store); onClosed(s) }} />}
+      {done && (
+        <Sheet open onClose={() => setDone(null)} title="Sale completed" footer={<>{shift.can.print && <PrintButton sale={done} />}<Button variant="primary" autoFocus onClick={() => setDone(null)}>{t('New sale')}</Button></>}>
+          {Number(done.change) > 0 && <div className="rounded-lg bg-green-50 p-4 text-center"><p className="text-sm text-green-800">{t('Change to give back')}</p><p dir="ltr" className="text-3xl font-bold text-green-800">{currency} {amount(currency, done.change)}</p></div>}
+          <div className="rounded-lg border border-slate-200 p-4"><Receipt sale={done} /></div>
+        </Sheet>
+      )}
+    </div>
+  )
+}
+
+function ProductCard({ product, name, price, onAdd }: { product: PosProduct; name: string; price: string; onAdd: () => void }) {
+  const { t } = useI18n()
+  const out = product.stock !== null && product.stock <= 0
+  return (
+    <button type="button" onClick={onAdd} className="flex h-24 flex-col justify-between rounded-lg border border-slate-200 p-3 text-start hover:border-brand hover:bg-brand-soft focus-visible:ring-2 focus-visible:ring-brand/50 focus-visible:outline-none">
+      <span className="line-clamp-2 text-sm font-medium">{name}</span>
+      <span className="flex items-baseline justify-between gap-1"><span dir="ltr" className="font-bold text-brand">{price}</span>{product.stock !== null && <span className={`text-xs ${out ? 'font-medium text-red-600' : 'text-slate-500'}`}>{out ? t('Out of stock') : product.stock}</span>}</span>
+    </button>
+  )
+}
+
+function CustomerPicker({ onPick, onClose }: { onPick: (c: PosCustomer) => void; onClose: () => void }) {
+  const { t } = useI18n()
+  const [search, setSearch] = useState('')
+  const { data, error } = useQuery({ queryKey: ['pos', 'customers', search], queryFn: async () => (await api.get<{ data: PosCustomer[] }>('pos/customers', { params: { search } })).data.data })
+  return (
+    <Sheet open onClose={onClose} title="Choose customer">
+      <Input autoFocus placeholder={t('Name, mobile or code')} value={search} onChange={(e) => setSearch(e.target.value)} />
+      <ErrorNote message={error ? readError(error).message : undefined} />
+      <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+        {data?.map((c) => <li key={c.id}><button type="button" onClick={() => onPick(c)} className="flex w-full items-center justify-between px-4 py-3 text-start text-sm hover:bg-brand-soft"><span><span className="font-medium">{c.name}</span>{c.name_ar && <span className="ms-2 text-slate-500"><bdi>{c.name_ar}</bdi></span>}</span><span dir="ltr" className="text-slate-500">{c.mobile}</span></button></li>)}
+        {data && !data.length && <li className="p-6 text-center text-sm text-slate-500">{t('Nothing here yet.')}</li>}
+      </ul>
+    </Sheet>
+  )
+}
+
+function HoldBill({ cart, onHeld, onClose }: { cart: Cart; onHeld: () => void; onClose: () => void }) {
+  const { t } = useI18n()
+  const [label, setLabel] = useState('')
+  const hold = useMutation({ mutationFn: () => api.post('pos/held-bills', { label: label || null, cart: { customer: cart.customer, discount: cart.discount, lines: cart.lines.map((l) => ({ product_unit_id: l.unit, quantity: l.quantity || '1', discount: l.discount })) } }), onSuccess: onHeld })
+  return (
+    <Sheet open onClose={onClose} title="Hold bill" footer={<><Button onClick={onClose}>{t('Cancel')}</Button><Button variant="primary" type="submit" form="hold" disabled={hold.isPending}>{t('Hold')}</Button></>}>
+      <form id="hold" onSubmit={(e) => { e.preventDefault(); hold.mutate() }} className="space-y-4">
+        <ErrorNote message={hold.error ? readError(hold.error).message : undefined} />
+        <Field label="Note to find it again">{(id) => <Input id={id} autoFocus maxLength={100} value={label} onChange={(e) => setLabel(e.target.value)} />}</Field>
+      </form>
+    </Sheet>
+  )
+}
+
+type Held = { id: number; label: string | null; user: string; created_at: string; items: number }
+type HeldCart = { customer?: PosCustomer | null; discount?: string | null; lines: { product_unit_id: number; quantity: string; discount?: string | null }[] }
+function HeldBills({ blocked, onResume, onClose }: { blocked: boolean; onResume: (c: Cart) => void; onClose: () => void }) {
+  const { t } = useI18n()
+  const { data, error, refetch } = useQuery({ queryKey: ['pos', 'held'], staleTime: 0, queryFn: async () => (await api.get<{ data: Held[] }>('pos/held-bills')).data.data })
+  const resume = useMutation({
+    mutationFn: async (id: number) => (await api.post<HeldCart>(`pos/held-bills/${id}/resume`)).data,
+    onSuccess: (c) => onResume({ customer: c.customer ?? null, discount: c.discount ?? '', lines: c.lines.map((l) => ({ unit: l.product_unit_id, quantity: l.quantity, discount: l.discount ?? '' })) }),
+    onError: () => void refetch(),
+  })
+  const failed = resume.error ?? error
+  return (
+    <Sheet open onClose={onClose} title="Held bills">
+      <ErrorNote message={failed ? readError(failed).message : undefined} />
+      {blocked && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">{t('Finish or hold the current bill first.')}</p>}
+      <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+        {data?.map((h) => <li key={h.id} className="flex items-center justify-between gap-3 px-4 py-3 text-sm"><div><p className="font-medium">{h.label || `#${h.id}`}</p><p className="text-xs text-slate-500">{h.items} {t('items')} · {h.user} · {new Date(h.created_at).toLocaleTimeString([], { timeStyle: 'short' })}</p></div><Button disabled={blocked || resume.isPending} onClick={() => resume.mutate(h.id)}>{t('Resume')}</Button></li>)}
+        {data && !data.length && <li className="p-6 text-center text-sm text-slate-500">{t('Nothing here yet.')}</li>}
+      </ul>
+    </Sheet>
+  )
+}
+
+function CloseShift({ shift, unfinished, onClose, onClosed }: { shift: Shift; unfinished: boolean; onClose: () => void; onClosed: (s: ClosedShift) => void }) {
+  const { t } = useI18n()
+  const [cash, setCash] = useState('')
+  const [note, setNote] = useState('')
+  const close = useMutation({ mutationFn: async () => (await api.post<ClosedShift>(`shifts/${shift.id}/close`, { counted_cash: cash, note: note || null })).data, onSuccess: onClosed })
+  return (
+    <Sheet open onClose={onClose} title="Close shift" footer={<><Button onClick={onClose}>{t('Cancel')}</Button><Button variant="primary" type="submit" form="close" disabled={unfinished || close.isPending}>{t('Close shift')}</Button></>}>
+      <form id="close" onSubmit={(e) => { e.preventDefault(); close.mutate() }} className="space-y-4">
+        <ErrorNote message={close.error ? readError(close.error).message : undefined} />
+        {unfinished && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">{t('Finish or hold the current bill first.')}</p>}
+        <p className="text-sm text-slate-600">{t('Count all the cash in the drawer, including the cash you started with.')}</p>
+        <Field label="Cash counted" required>{(id) => <Input id={id} type="number" min={0} step="any" required autoFocus value={cash} onChange={(e) => setCash(e.target.value)} />}</Field>
+        <Field label="Note">{(id) => <Input id={id} maxLength={255} value={note} onChange={(e) => setNote(e.target.value)} />}</Field>
+      </form>
+    </Sheet>
+  )
+}

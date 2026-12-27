@@ -1,0 +1,86 @@
+import { Plus, Trash2 } from 'lucide-react'
+import type { FieldErrors } from '../../../lib/api'
+import { MasterPage, Names } from '../../../components/MasterPage'
+import { Button, Input, Select } from '../../../components/ui'
+import { money } from '../../../lib/countries'
+import { useI18n } from '../../../lib/i18n'
+import type { Category, Master, Product, ProductUnit, TaxGroup, Unit } from '../../../lib/types'
+import { useAll, useCompany } from '../data'
+
+type Pack = Pick<ProductUnit, 'unit_id' | 'is_base' | 'factor' | 'selling_price' | 'wholesale_price' | 'barcode'>
+const option = (r: Master) => ({ value: r.id, label: r.name })
+
+export function Products() {
+  const { company, canHere } = useCompany()
+  const { data: categories } = useAll<Category>('categories')
+  const { data: brands } = useAll<Master>('brands')
+  const { data: taxes } = useAll<TaxGroup>('tax-groups')
+  const { data: units } = useAll<Unit>('units')
+  const active = <T extends Master>(rows?: T[]) => rows?.filter((r) => r.is_active)
+  const base = (p: Product) => p.units.find((u) => u.is_base)
+  const manage = canHere('products.manage')
+  return <MasterPage<Product> path="products" title="Products" subtitle="Manage what you sell, with prices and barcodes" singular="Product" canManage={manage}
+    columns={[
+      { header: 'SKU', cell: (p) => <span className="font-mono">{p.sku}</span> },
+      { header: 'Name', cell: (p) => <Names row={p} /> },
+      { header: 'Category', cell: (p) => p.category.name },
+      { header: 'Units', cell: (p) => p.units.map((u) => u.unit.name).join(', ') },
+      { header: 'Selling price', cell: (p) => money(company.currency, base(p)?.selling_price) },
+      { header: 'Tax', cell: (p) => `${p.tax_group.rate}%` },
+    ]}
+    defaults={{
+      type: 'stock', price_includes_tax: true, category_id: active(categories)?.[0]?.id,
+      tax_group_id: active(categories)?.[0]?.tax_group_id ?? active(taxes)?.[0]?.id,
+      units: [{ unit_id: units?.find((u) => u.code === 'PCS')?.id ?? 0, is_base: true, factor: 1, selling_price: '', wholesale_price: null, barcode: null }] satisfies Pack[],
+    }}
+    toForm={(p) => ({ ...p, cost_price: p.cost_price === undefined ? undefined : Number(p.cost_price), units: p.units.map(({ unit_id, is_base, factor, selling_price, wholesale_price, barcode }) => ({ unit_id, is_base, factor, selling_price, wholesale_price, barcode })) })}
+    fields={[
+      { name: 'name', label: 'Name', required: true },
+      { name: 'name_ar', label: 'Name (Arabic)', rtl: true },
+      { name: 'category_id', label: 'Category', type: 'select', required: true, half: true, options: active(categories)?.map(option) },
+      { name: 'brand_id', label: 'Brand', type: 'select', half: true, options: active(brands)?.map(option) },
+      { name: 'sku', label: 'SKU', half: true, hint: 'Leave empty for an automatic number' },
+      { name: 'type', label: 'Type', type: 'select', required: true, half: true, options: [{ value: 'stock', label: 'Stock item' }, { value: 'service', label: 'Service (no stock)' }] },
+      { name: 'tax_group_id', label: 'Tax group', type: 'select', required: true, half: true, options: active(taxes)?.map(option) },
+      { name: 'cost_price', label: 'Cost price', type: 'number', half: true, hint: 'For one basic unit, before tax' },
+      { name: 'price_includes_tax', label: 'Prices include tax', type: 'switch', hint: 'Turn off if tax is added on top of the selling price' },
+      { name: 'reorder_level', label: 'Reorder level', type: 'number', hint: 'Warn when stock falls to this quantity', show: (v) => v.type === 'stock' },
+      { name: 'description', label: 'Description' },
+    ]}
+    extra={(values, set, errors) => <Packs value={values.units as Pack[]} units={active(units) ?? []} onChange={(u) => set('units', u)} errors={errors} />} />
+}
+
+function Packs({ value, units, onChange, errors }: { value: Pack[]; units: Unit[]; onChange: (p: Pack[]) => void; errors: FieldErrors }) {
+  const { t } = useI18n()
+  const update = (i: number, patch: Partial<Pack>) => onChange(value.map((p, j) => (j === i ? { ...p, ...patch } : p)))
+  const baseName = units.find((u) => u.id === value.find((p) => p.is_base)?.unit_id)?.name ?? ''
+  const messages = [...new Set(Object.entries(errors).filter(([k]) => k.startsWith('units')).map(([, v]) => v))]
+  return (
+    <fieldset className="space-y-3 rounded-lg border border-slate-200 p-4">
+      <legend className="px-1 text-sm font-semibold">{t('Units, prices and barcodes')}</legend>
+      <p className="text-xs text-slate-500">{t('The first line is the basic unit in which stock is counted. Add lines for packs, such as a carton of 24.')}</p>
+      {value.map((p, i) => (
+        <div key={i} className="space-y-2 rounded-md bg-slate-50 p-3">
+          <div className="grid grid-cols-[1fr_1fr_auto] items-end gap-2">
+            <label className="text-xs text-slate-600">{t(p.is_base ? 'Basic unit' : 'Pack')}
+              <Select required className="mt-1" value={p.unit_id || ''} onChange={(e) => { const unit = units.find((u) => u.id === Number(e.target.value)); update(i, { unit_id: unit?.id ?? 0, ...(p.is_base || !unit?.factor || unit.factor <= 1 ? {} : { factor: unit.factor }) }) }}>
+                <option value="">{t('Select…')}</option>
+                {units.filter((u) => u.id === p.unit_id || !value.some((x) => x.unit_id === u.id)).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+              </Select></label>
+            <label className="text-xs text-slate-600">{t('Contains')} {!p.is_base && baseName && `(${baseName})`}
+              <Input required className="mt-1" type="number" min="0.000001" step="any" disabled={p.is_base} value={p.factor} onChange={(e) => update(i, { factor: e.target.value as unknown as number })} /></label>
+            <button type="button" aria-label={t('Delete')} disabled={p.is_base} onClick={() => onChange(value.filter((_, j) => j !== i))} className="mb-1 rounded p-2 text-red-600 hover:bg-red-50 disabled:invisible"><Trash2 size={16} /></button>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <label className="text-xs text-slate-600">{t('Selling price')} *<Input required className="mt-1" type="number" min="0" step="any" value={p.selling_price} onChange={(e) => update(i, { selling_price: e.target.value })} /></label>
+            <label className="text-xs text-slate-600">{t('Wholesale price')}<Input className="mt-1" type="number" min="0" step="any" value={p.wholesale_price ?? ''} onChange={(e) => update(i, { wholesale_price: e.target.value || null })} /></label>
+            {/* Scanners press Enter after the code, which must not save the form. */}
+            <label className="text-xs text-slate-600">{t('Barcode')}<Input className="mt-1" dir="ltr" value={p.barcode ?? ''} onChange={(e) => update(i, { barcode: e.target.value.trim() || null })} onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()} /></label>
+          </div>
+        </div>
+      ))}
+      {messages.map((m) => <p key={m} role="alert" className="text-xs text-red-600">{m}</p>)}
+      <Button onClick={() => onChange([...value, { unit_id: 0, is_base: false, factor: '' as unknown as number, selling_price: '', wholesale_price: null, barcode: null }])}><Plus size={16} /> {t('Add pack')}</Button>
+    </fieldset>
+  )
+}
