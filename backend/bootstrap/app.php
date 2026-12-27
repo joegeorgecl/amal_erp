@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Central\TlsCheckController;
 use App\Http\Middleware\CentralOnly;
 use App\Http\Middleware\ResolveTenant;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
@@ -15,7 +16,10 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
         // Loaded without the "api" group so that the tenant is always resolved before anything touches the database.
-        then: fn () => Route::prefix('api/v1')->group(__DIR__.'/../routes/api.php'),
+        then: function () {
+            Route::prefix('api/v1')->group(__DIR__.'/../routes/api.php');
+            Route::get('tls-check', TlsCheckController::class); // deploy/Caddyfile keeps this away from the internet
+        },
     )
     ->withMiddleware(function (Middleware $middleware): void {
         // The tenant must be known before Sanctum looks up a token, because tokens live in the tenant's database.

@@ -85,6 +85,14 @@ class PlatformTest extends TestCase
         $this->api('pos.alpha-shop.com', 'POST', 'login', ['login' => 'owner@alpha.test', 'password' => self::PASSWORD])->assertOk();
     }
 
+    public function test_certificates_are_only_allowed_for_our_addresses(): void
+    {
+        $this->tenant('alpha');
+        foreach (['admin.localhost' => 200, 'alpha.localhost' => 200, 'ALPHA.localhost' => 200, 'other.localhost' => 404, '' => 404] as $domain => $status) {
+            $this->get("http://127.0.0.1/tls-check?domain=$domain")->assertStatus($status);
+        }
+    }
+
     public function test_platform_api_needs_an_active_super_admin_on_the_central_domain(): void
     {
         $this->tenant('alpha');

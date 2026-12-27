@@ -1,0 +1,67 @@
+name: Check
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: only-for-tests, POSTGRES_DB: pos_central_test }
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env: { DB_HOST: 127.0.0.1, DB_PORT: 5432, DB_USERNAME: postgres, DB_PASSWORD: only-for-tests }
+    defaults:
+      run: { working-directory: backend }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with: { php-version: '8.4', extensions: 'pdo_pgsql, pgsql, intl, bcmath', coverage: none }
+      - run: composer install --no-interaction --no-progress
+      - run: cp .env.example .env && php artisan key:generate
+      - run: php artisan test
+
+  # The real install script on a clean server, with certificates that only this check trusts.
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: pos-erp, ref: '${{ github.head_ref || github.ref_name }}' }
+      - run: sudo mv pos-erp /var/www/pos-erp && sudo chown -R root:root /var/www/pos-erp
+      - run: sudo LOCAL_CERTS=1 bash /var/www/pos-erp/deploy/install.sh pos.test
+      - name: Create a shop
+        working-directory: /var/www/pos-erp/backend
+        run: |
+          sudo -u www-data php8.4 artisan tinker --execute='
+            $plan = App\Models\Central\Plan::create(["name" => "Check", "monthly_price" => 1, "annual_price" => 10]);
+            $p = app(App\Services\Tenancy\TenantProvisioner::class);
+            $t = $p->register(["name" => "Demo", "company_name" => "Demo", "slug" => "demo", "contact_name" => "Owner", "contact_email" => "owner@demo.test", "plan_id" => $plan->id, "billing_cycle" => "monthly"]);
+            if (! $p->provision($t)) { throw new Exception("The shop was not created."); }'
+      - name: Open the pages
+        run: |
+          get() { curl -sk --max-time 30 --resolve "*:443:127.0.0.1" --resolve "*:80:127.0.0.1" "$@"; }
+          for host in admin.pos.test demo.pos.test; do
+            get -f "https://$host/" | grep -q '<div id="root">'
+            get -f "https://$host/api/v1/context"; echo
+          done
+          test "$(get -o /dev/null -w '%{http_code}' https://demo.pos.test/api/v1/companies)" = 401
+          test "$(get -o /dev/null -w '%{http_code}' http://demo.pos.test/)" = 301
+          # The internal question is not answered from outside, and strangers get no certificate.
+          get https://demo.pos.test/tls-check?domain=demo.pos.test | grep -q '<div id="root">'
+          if get https://unknown.pos.test/; then exit 1; fi
+      - name: Backup, put it back, update and install again
+        run: |
+          sudo bash /var/www/pos-erp/deploy/backup.sh
+          sudo sh -c 'cd /tmp; port=$(sed -n s/^DB_PORT=//p /var/www/pos-erp/backend/.env); for f in /var/backups/pos-erp/*/*.dump; do sudo -u postgres pg_restore -p $port --clean --if-exists --exit-on-error --single-transaction -d $(basename $f .dump) < $f && echo "restored $(basename $f)"; done'
+          sudo bash /var/www/pos-erp/deploy/update.sh
+          sudo LOCAL_CERTS=1 bash /var/www/pos-erp/deploy/install.sh pos.test
+          curl -skf --max-time 30 --resolve "demo.pos.test:443:127.0.0.1" https://demo.pos.test/api/v1/context
+      - if: failure()
+        run: sudo journalctl -u caddy -u php8.4-fpm -n 60 --no-pager; sudo tail -n 60 /var/www/pos-erp/backend/storage/logs/*.log

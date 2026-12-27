@@ -96,3 +96,7 @@ Create the first admin with `php artisan platform:create-admin EMAIL NAME`. Set 
 7. Offline selling, ZATCA, subscriptions, release
 
 Payroll is left until after launch.
+
+## Putting it on a server
+
+See [deploy/README.md](deploy/README.md).
