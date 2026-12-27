@@ -1,7 +1,8 @@
 import * as Dialog from '@radix-ui/react-dialog'
 import { Check, Copy, Plus, Search, X } from 'lucide-react'
-import { useId, useState, type ButtonHTMLAttributes, type ComponentProps, type ReactNode, type SelectHTMLAttributes } from 'react'
+import { useId, useRef, useState, type ButtonHTMLAttributes, type ComponentProps, type ReactNode, type SelectHTMLAttributes } from 'react'
 import { useI18n } from '../lib/i18n'
+import { copyField } from '../lib/http'
 
 const control =
   'h-10 w-full rounded-lg border border-slate-300/80 bg-white px-3 text-sm outline-none placeholder:text-slate-400 focus:border-brand focus:ring-2 focus:ring-brand/30 disabled:bg-slate-50 disabled:text-slate-400'
@@ -147,13 +148,14 @@ export function Pager({ page, last, onPage }: { page: number; last: number; onPa
 /** Shows a single-use link once, for passing on by a private channel. */
 export function LinkSheet({ url, onClose, who }: { url: string | null; onClose: () => void; who: string }) {
   const [copied, setCopied] = useState(false)
+  const field = useRef<HTMLInputElement>(null)
   const close = () => { setCopied(false); onClose() }
   return (
     <Sheet open={!!url} onClose={close} title="Set-password link" description={`Send this privately to ${who}.`} footer={<Button variant="primary" onClick={close}>Done</Button>}>
       <p className="text-sm text-slate-600">It works once, expires in 72 hours, and replaces any earlier link. It will not be shown again, but you can create a new one.</p>
       <div className="flex gap-2">
-        <Input readOnly value={url ?? ''} aria-label="Link" dir="ltr" onFocus={(e) => e.target.select()} />
-        <Button onClick={() => navigator.clipboard.writeText(url!).then(() => setCopied(true))}>{copied ? <Check size={16} /> : <Copy size={16} />}{copied ? 'Copied' : 'Copy'}</Button>
+        <Input ref={field} readOnly value={url ?? ''} aria-label="Link" dir="ltr" onFocus={(e) => e.target.select()} />
+        <Button onClick={async () => setCopied(await copyField(field.current!))}>{copied ? <Check size={16} /> : <Copy size={16} />}{copied ? 'Copied' : 'Copy'}</Button>
       </div>
     </Sheet>
   )

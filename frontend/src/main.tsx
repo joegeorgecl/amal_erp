@@ -1,3 +1,4 @@
+import './lib/http'
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import axios from 'axios'
 import { StrictMode } from 'react'
