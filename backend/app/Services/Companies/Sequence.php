@@ -9,7 +9,7 @@ class Sequence
 {
     /** Every numbered document, with the letters it uses unless the shop chooses others. */
     public const KINDS = [
-        'INV' => 'Sales invoice', 'SRN' => 'Sales return', 'CN' => 'Credit note', 'QT' => 'Quotation', 'SO' => 'Sales order', 'DN' => 'Delivery note', 'PO' => 'Purchase order',
+        'INV' => 'Sales invoice', 'SRN' => 'Sales return', 'CN' => 'Credit note', 'QT' => 'Quotation', 'PF' => 'Proforma invoice', 'SO' => 'Sales order', 'DN' => 'Delivery note', 'PO' => 'Purchase order',
         'GRN' => 'Goods received', 'PINV' => 'Purchase invoice', 'PRN' => 'Purchase return', 'DBN' => 'Debit note', 'REQ' => 'Stock request', 'TRF' => 'Transfer', 'ADJ' => 'Stock adjustment',
         'RV' => 'Receipt voucher', 'PV' => 'Payment voucher', 'EXP' => 'Expense',
     ];

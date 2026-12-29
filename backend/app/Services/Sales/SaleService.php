@@ -140,7 +140,7 @@ class SaleService
             $this->postEntries($branch, "Sale $sale->number", 'sale', $sale->id, $entries);
             if ($document?->type === 'draft') {
                 $document->delete();
-            } elseif ($document?->type === 'quotation') {
+            } elseif (in_array($document?->type, SalesDocument::OFFERS, true)) {
                 $document->update(['status' => 'accepted']);
             }
 
@@ -180,7 +180,7 @@ class SaleService
     public function assertNotExpired(SalesDocument $document): void
     {
         if ($document->isExpired($document->branch->company->today())) {
-            throw new ApiException('expired', 'This quotation has expired. Give it a new date first.');
+            throw new ApiException('expired', ($document->type === 'proforma' ? 'This proforma invoice' : 'This quotation').' has expired. Give it a new date first.');
         }
     }
 

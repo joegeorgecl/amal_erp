@@ -55,14 +55,15 @@ function CustomerField({ branchId, value, onChange, disabled }: { branchId: numb
 
 const usual = (unit: PickUnit, customer: Customer | null) => plain((customer?.price_level === 'wholesale' && unit.wholesale_price) || unit.selling_price || '0')
 
-type Kind = 'invoice' | 'quotation' | 'order'
+type Kind = 'invoice' | 'quotation' | 'proforma' | 'order'
 type Source = {
-  type: 'quotation' | 'order' | 'draft'; branch_id: number; number: string | null; customer: Customer | null; document_date: string; target_date: string | null; reference: string | null; note: string | null; terms: string | null; salesperson_id: number | null; discount: string
+  type: 'quotation' | 'proforma' | 'order' | 'draft'; branch_id: number; number: string | null; customer: Customer | null; document_date: string; target_date: string | null; reference: string | null; note: string | null; terms: string | null; salesperson_id: number | null; discount: string
   lines: { product: PickProduct; unit: number | null; name: string; quantity: string; price: string; discount: string }[]
 }
 const text = {
   invoice: { base: '/sales-invoices', title: 'New Invoice', panel: 'Invoice details', save: 'Save invoice', date: 'Invoice date', target: 'Pay before' },
   quotation: { base: '/quotations', title: 'New Quotation', panel: 'Quotation details', save: 'Save quotation', date: 'Quotation date', target: 'Valid until' },
+  proforma: { base: '/proformas', title: 'New Proforma Invoice', panel: 'Proforma details', save: 'Save proforma', date: 'Date', target: 'Valid until' },
   order: { base: '/sales-orders', title: 'New Sales Order', panel: 'Order details', save: 'Save order', date: 'Order date', target: 'Deliver by' },
 }
 
@@ -164,8 +165,8 @@ function SalesForm({ kind, source, edit, from, delivery }: { kind: Kind; source?
   const complete = lines.length > 0 && totals.valid && lines.every((l) => scale(l.quantity, 3) > 0n && l.price !== '')
   const ready = complete && (!invoice || !!delivery || lines.every(serialsReady)) && !!customer && unpaid >= 0n && !(delivery && gone.length)
   const saved = save.isSuccess || keep.isSuccess || remove.isSuccess
-  const title = edit ? (kind === 'order' ? 'Edit Order' : 'Edit Quotation') : draft ? 'Unfinished invoice' : words.title
-  const back = edit ? `${words.base}/${edit}` : draft ? '/sales-invoices?drafts' : delivery ? `/deliveries/${delivery}` : from ? `${source?.type === 'order' ? '/sales-orders' : '/quotations'}/${from}` : words.base
+  const title = edit ? { order: 'Edit Order', proforma: 'Edit Proforma Invoice', quotation: 'Edit Quotation', invoice: words.title }[kind] : draft ? 'Unfinished invoice' : words.title
+  const back = edit ? `${words.base}/${edit}` : draft ? '/sales-invoices?drafts' : delivery ? `/deliveries/${delivery}` : from ? `${text[source && source.type !== 'draft' ? source.type : 'quotation'].base}/${from}` : words.base
   return (
     <DocPage title={title} description={source?.number ?? undefined} onClose={() => open(back)} actions={<>
       {draft && <Button variant="danger" disabled={busy} onClick={() => confirm(t('Delete this unfinished invoice?')) && remove.mutate()}>{t('Delete')}</Button>}
@@ -214,7 +215,7 @@ function SalesForm({ kind, source, edit, from, delivery }: { kind: Kind; source?
               <Field label="Note" hint={t(invoice ? 'Printed on the invoice' : 'Printed on the document')}>{(id) => <Input id={id} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />}</Field>
               <Field label="Terms and conditions" hint={t('Printed at the bottom. Set the usual text in the company profile.')}>{(id) => <Textarea id={id} dir="auto" maxLength={2000} value={terms} onChange={(e) => setTerms(e.target.value)} />}</Field>
             </div>
-            {!invoice && <p className="mt-3 text-sm text-slate-500">{t(kind === 'order' ? 'Stock changes only when you send the goods or make the invoice.' : 'A quotation changes neither stock nor money.')}</p>}
+            {!invoice && <p className="mt-3 text-sm text-slate-500">{t(kind === 'order' ? 'Stock changes only when you send the goods or make the invoice.' : kind === 'proforma' ? 'A proforma invoice changes neither stock nor money.' : 'A quotation changes neither stock nor money.')}</p>}
           </Panel>
           <Panel>
             <div className="space-y-2 text-sm">

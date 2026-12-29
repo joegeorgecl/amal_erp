@@ -247,6 +247,38 @@ class SalesDocumentTest extends TestCase
         $this->invoice([[$this->piece, '10', '1', '2']], '7', ['discount' => '1', 'document_id' => $quote], $sales)->assertStatus(422); // only once
     }
 
+    public function test_a_proforma_goes_between_the_quotation_and_the_sale(): void
+    {
+        $lines = [[$this->piece, '10', '1.15']];
+        $before = $this->quantity();
+        $quote = $this->write('quotation', $lines, '11.50')->json('id');
+        $this->send('GET', "sales-documents/$quote")->assertJsonPath('can.proforma', true);
+        $proforma = $this->write('proforma', $lines, '11.50', ['source_id' => $quote])->assertCreated()->assertJsonPath('number', 'MAIN-PF-000001')->json('id');
+        $this->send('GET', "sales-documents/$quote")->assertJsonPath('status', 'accepted');
+        $this->send('GET', "sales-documents/$proforma")->assertJsonPath('source_type', 'quotation')->assertJsonPath('can.order', true)->assertJsonPath('can.proforma', false)->assertJsonPath('can.deliver', false);
+        $this->write('proforma', $lines, '11.50', ['source_id' => $proforma])->assertStatus(422);
+        $this->send('GET', "sales-documents?company_id=$this->company&type=proforma")->assertJsonCount(1, 'data');
+
+        $order = $this->write('order', $lines, '11.50', ['source_id' => $proforma])->assertCreated()->json('id');
+        $this->send('GET', "sales-documents/$proforma")->assertJsonPath('status', 'accepted');
+        $this->write('proforma', $lines, '11.50', ['source_id' => $order])->assertStatus(422);
+
+        // Neither stock nor money moved until the invoice.
+        $this->assertSame($before, $this->quantity());
+        $this->assertBalances(['Sales' => 0]);
+        $other = $this->write('proforma', $lines, '11.50', ['target_date' => now()->addDay()->toDateString()])->json('id');
+        $this->invoice($lines, '11.50', ['document_id' => $other])->assertCreated();
+        $this->send('GET', "sales-documents/$other")->assertJsonPath('status', 'accepted')->assertJsonCount(1, 'sales');
+        $this->invoice($lines, '11.50', ['document_id' => $other])->assertStatus(422);
+        $this->assertSame($before - 10, $this->quantity());
+
+        $late = $this->write('proforma', $lines, '11.50', ['target_date' => now()->addDay()->toDateString()])->json('id');
+        $this->travel(5)->days();
+        $this->owner = $this->ownerToken('alpha');
+        $this->send('GET', "sales-documents/$late")->assertJsonPath('status', 'expired');
+        $this->invoice($lines, '11.50', ['document_id' => $late])->assertStatus(422)->assertJsonPath('code', 'expired');
+    }
+
     public function test_each_role_does_its_part(): void
     {
         $order = $this->write('order', [[$this->piece, '10', '1.15']], '11.50')->json('id');

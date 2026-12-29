@@ -7,8 +7,8 @@ export type PrintColumn<T> = { header: string; cell: (row: T, index: number) => 
 type Letterhead = { name: string; name_ar: string | null; vat_number?: string | null; registration_number?: string | null; country_code?: string }
 
 /** An A4 page with the company's heading. Labels are in English and Arabic, whatever language the screen uses. */
-export function PrintSheet<T extends { id: number }>({ title, number, company, address, party, facts, columns, rows, totals = [], note, terms, bank, sign }: {
-  title: string; number: string; company?: Letterhead; address?: (string | null | undefined)[]
+export function PrintSheet<T extends { id: number }>({ title, remark, number, company, address, party, facts, columns, rows, totals = [], note, terms, bank, sign }: {
+  title: string; remark?: string; number: string; company?: Letterhead; address?: (string | null | undefined)[]
   party?: { label: string; name: string; lines?: (string | null | undefined)[] }
   facts: [string, ReactNode][]; columns: PrintColumn<T>[]; rows: T[]; totals?: [string, ReactNode][]; note?: string | null; terms?: string | null; bank?: BankDetails; sign?: string[]
 }) {
@@ -34,6 +34,7 @@ export function PrintSheet<T extends { id: number }>({ title, number, company, a
           <p className="text-xl font-bold">{title}</p>
           {arabic && ar[title] && <p className="text-lg font-bold"><bdi>{ar[title]}</bdi></p>}
           <p className="mt-1 font-mono text-sm">{number}</p>
+          {remark && <p>{both(remark)}</p>}
         </div>
       </header>
       <section className="my-5 grid grid-cols-2 gap-6">

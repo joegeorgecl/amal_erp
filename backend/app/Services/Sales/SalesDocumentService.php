@@ -15,10 +15,13 @@ use App\Support\ApiException;
 use App\Support\Money;
 use Illuminate\Support\Facades\DB;
 
-/** Quotations, orders and drafts, which move neither stock nor money, and deliveries, which take goods out of stock. */
+/** Quotations, proforma invoices, orders and drafts, which move neither stock nor money, and deliveries, which take goods out of stock. */
 class SalesDocumentService
 {
-    private const NUMBERS = ['quotation' => 'QT', 'order' => 'SO'];
+    private const NUMBERS = ['quotation' => 'QT', 'proforma' => 'PF', 'order' => 'SO'];
+
+    /** What each type can be made from. */
+    public const SOURCES = ['proforma' => ['quotation'], 'order' => ['quotation', 'proforma']];
 
     public function __construct(private SaleService $sales, private StockService $stock, private DocumentLines $lines) {}
 
@@ -40,7 +43,7 @@ class SalesDocumentService
                     throw new ApiException('branch_inactive', 'This branch is no longer active.');
                 }
                 if (isset($data['source_id'])) {
-                    $source = SalesDocument::where(['branch_id' => $branch->id, 'type' => 'quotation', 'status' => 'open'])->lockForUpdate()->find($data['source_id'])
+                    $source = SalesDocument::where(['branch_id' => $branch->id, 'status' => 'open'])->whereIn('type', self::SOURCES[$data['type']] ?? [])->lockForUpdate()->find($data['source_id'])
                         ?? throw new ApiException('document_changed', 'This document was changed in the meantime. Open it again.');
                     $this->sales->assertNotExpired($source);
                 }

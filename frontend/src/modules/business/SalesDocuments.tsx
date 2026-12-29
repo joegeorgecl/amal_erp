@@ -12,20 +12,21 @@ import { date, Facts, Sum } from './documents'
 import { Both, PrintSheet } from './PrintSheet'
 import { Records, when } from './Sales'
 
-type Type = 'quotation' | 'order'
+type Type = 'quotation' | 'proforma' | 'order'
 const words = {
   quotation: { base: '/quotations', title: 'Quotations', subtitle: 'Prices you offered. Turn one into an order or invoice when the customer agrees.', add: 'New Quotation', paper: 'Quotation', date: 'Quotation date', target: 'Valid until', cancel: 'Cancel this quotation?' },
+  proforma: { base: '/proformas', title: 'Proforma Invoices', subtitle: 'A bill in advance, for example for a bank or for approval. It is not a tax invoice.', add: 'New Proforma Invoice', paper: 'Proforma Invoice', date: 'Date', target: 'Valid until', cancel: 'Cancel this proforma invoice?' },
   order: { base: '/sales-orders', title: 'Sales Orders', subtitle: 'What customers ordered. Stock changes when you send the goods or make the invoice.', add: 'New Sales Order', paper: 'Sales Order', date: 'Order date', target: 'Deliver by', cancel: 'Cancel this order?' },
 }
 
 type Row = { id: number; number: string; document_date: string; target_date: string | null; reference: string | null; total: string; customer: string; branch: string; user: string; status: string }
 type Party = { id: number; name: string; name_ar: string | null; vat_number: string | null; mobile: string | null; building_number: string | null; street: string | null; district: string | null; city: string | null; postal_code: string | null }
 type Document = Omit<Row, 'customer'> & {
-  type: Type; branch_id: number; note: string | null; terms: string | null; salesperson: string; discount: string; net: string; tax: string; created_at: string; source_id: number | null; source_number: string | null; customer: Party
+  type: Type; branch_id: number; note: string | null; terms: string | null; salesperson: string; discount: string; net: string; tax: string; created_at: string; source_id: number | null; source_number: string | null; source_type: Type | null; customer: Party
   lines: { id: number; name: string; name_ar: string | null; unit_name: string; quantity: string; unit_price: string; discount: string; tax_rate: string; price_includes_tax: boolean; net: string; tax: string; total: string; done: string; product_id: number; factor: number; tracks_serials: boolean }[]
   deliveries: { id: number; number: string; created_at: string; status: string }[]
   sales: { id: number; number: string; total: string; sold_at: string }[]
-  can: Record<'edit' | 'order' | 'invoice' | 'deliver' | 'cancel' | 'close', boolean>
+  can: Record<'edit' | 'proforma' | 'order' | 'invoice' | 'deliver' | 'cancel' | 'close', boolean>
 }
 
 function Status({ type, status }: { type: Type | 'delivery'; status: string }) {
@@ -81,13 +82,14 @@ export function SalesDocumentPage({ type }: { type: Type }) {
       {d.can.close && <Button disabled={act.isPending} onClick={() => confirm(t('Close this order? The rest will not be sent.')) && act.mutate('close')}>{t('Close order')}</Button>}
       {d.can.edit && <Button onClick={() => open(`${w.base}/new?edit=${d.id}`)}>{t('Edit')}</Button>}
       {d.can.deliver && <Button variant={d.can.invoice ? 'outline' : 'primary'} onClick={() => setSending(true)}>{t('Send goods')}</Button>}
+      {d.can.proforma && <Button onClick={() => open(`/proformas/new?from=${d.id}`)}>{t('Make proforma')}</Button>}
       {d.can.order && <Button onClick={() => open(`/sales-orders/new?from=${d.id}`)}>{t('Make order')}</Button>}
       {d.can.invoice && <Button variant="primary" onClick={() => open(`/sales-invoices/new?from=${d.id}`)}>{t('Make invoice')}</Button>}
     </>}>
       <ErrorNote message={error || act.error ? readError(error ?? act.error).message : undefined} />
       {d && <>
-        {d.status === 'expired' && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">{t('This quotation has expired. Edit it and choose a new date to use it again.')}</p>}
-        <Panel><Facts items={[['Customer', d.customer.name], ['VAT number', d.customer.vat_number], [w.date, date(d.document_date)], [w.target, d.target_date && date(d.target_date)], ['Branch', d.branch], ['Salesperson', d.salesperson], ['Created by', d.user], ["Customer's order number", d.reference], ['Quotation', d.source_number], ['Note', d.note]]} /></Panel>
+        {d.status === 'expired' && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">{t(type === 'proforma' ? 'This proforma invoice has expired. Edit it and choose a new date to use it again.' : 'This quotation has expired. Edit it and choose a new date to use it again.')}</p>}
+        <Panel><Facts items={[['Customer', d.customer.name], ['VAT number', d.customer.vat_number], [w.date, date(d.document_date)], [w.target, d.target_date && date(d.target_date)], ['Branch', d.branch], ['Salesperson', d.salesperson], ['Created by', d.user], ["Customer's order number", d.reference], [d.source_type ? words[d.source_type].paper : 'Quotation', d.source_number], ['Note', d.note]]} /></Panel>
         <Table rows={d.lines} columns={[
           { header: 'Product', cell: (l) => <><p>{l.name}</p>{l.name_ar && <p className="text-xs text-slate-500"><bdi>{l.name_ar}</bdi></p>}</> },
           { header: 'Quantity', cell: (l) => `${plain(l.quantity)} ${l.unit_name}` },
@@ -128,7 +130,7 @@ function DocumentPrint({ document: d }: { document: Document }) {
   const w = words[d.type]
   const cash = (v: string) => amount(company.currency, v)
   return (
-    <PrintSheet title={w.paper} number={d.number} party={partyOf(d.customer)} facts={[[w.date, date(d.document_date)], [w.target, d.target_date && date(d.target_date)], ["Customer's order number", d.reference], ['Branch', d.branch], ['Salesperson', d.salesperson]]}
+    <PrintSheet title={w.paper} remark={d.type === 'proforma' ? 'This is not a tax invoice' : undefined} number={d.number} party={partyOf(d.customer)} facts={[[w.date, date(d.document_date)], [w.target, d.target_date && date(d.target_date)], ["Customer's order number", d.reference], ['Branch', d.branch], ['Salesperson', d.salesperson]]}
       rows={d.lines} columns={[
         { header: 'Product', cell: (l) => <Both line={l} /> },
         { header: 'Quantity', cell: (l) => `${plain(l.quantity)} ${l.unit_name}`, number: true },

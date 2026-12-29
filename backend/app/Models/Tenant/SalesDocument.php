@@ -8,6 +8,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 /** A quotation, a sales order, or an invoice that is not finished yet. */
 class SalesDocument extends BranchDocument
 {
+    /** Offers with a last valid day, used up by the order or invoice made from them. */
+    public const OFFERS = ['quotation', 'proforma'];
+
     public function customer(): BelongsTo
     {
         return $this->belongsTo(Customer::class);
@@ -40,6 +43,6 @@ class SalesDocument extends BranchDocument
 
     public function isExpired(string $today): bool
     {
-        return $this->type === 'quotation' && $this->status === 'open' && $this->target_date !== null && $this->target_date < $today;
+        return in_array($this->type, self::OFFERS, true) && $this->status === 'open' && $this->target_date !== null && $this->target_date < $today;
     }
 }

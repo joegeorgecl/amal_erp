@@ -18,7 +18,7 @@ use Illuminate\Http\Request;
 class SalesDocumentController extends DocumentController
 {
     /** Who may write each type. */
-    private const MANAGE = ['quotation' => 'sales.quote', 'order' => 'sales.quote', 'draft' => 'sales.invoice'];
+    private const MANAGE = ['quotation' => 'sales.quote', 'proforma' => 'sales.quote', 'order' => 'sales.quote', 'draft' => 'sales.invoice'];
 
     /** Who may read. Staff who send goods need the orders too. */
     private const READ = ['sales.view', 'sales.quote', 'sales.deliver'];
@@ -32,7 +32,7 @@ class SalesDocumentController extends DocumentController
 
     public function index(Request $request): JsonResponse
     {
-        $type = $request->validate(['type' => 'required|in:quotation,order,draft'])['type'];
+        $type = $request->validate(['type' => 'required|in:quotation,proforma,order,draft'])['type'];
         $search = $this->search($request);
         $query = $this->readable($request, SalesDocument::query(), $type)->where('type', $type)->with(['customer:id,name', 'branch.company', 'user:id,name', 'lines'])
             ->when($request->boolean('open'), fn ($q) => $q->where('status', 'open'))
@@ -52,9 +52,9 @@ class SalesDocumentController extends DocumentController
 
     public function store(Request $request): JsonResponse
     {
-        $type = $request->validate(['type' => 'required|in:quotation,order,draft'])['type'];
+        $type = $request->validate(['type' => 'required|in:quotation,proforma,order,draft'])['type'];
         $branch = $this->branch($request, self::MANAGE[$type]);
-        $data = $this->validated($request, $type, ['uuid' => 'required|uuid', 'source_id' => $type === 'order' ? 'nullable|integer' : 'prohibited']);
+        $data = $this->validated($request, $type, ['uuid' => 'required|uuid', 'source_id' => isset(SalesDocumentService::SOURCES[$type]) ? 'nullable|integer' : 'prohibited']);
         $document = $this->documents->save($request->user(), $branch, [...$data, 'type' => $type], $this->can($request->user(), 'sales.discount.override', $branch), null);
 
         return response()->json($document->only('id', 'number', 'total'), 201);
@@ -204,7 +204,7 @@ class SalesDocumentController extends DocumentController
 
     private function present(SalesDocument $document, Request $request): array
     {
-        $document = SalesDocument::with(['branch.company', 'customer', 'user:id,name', 'salesperson:id,name', 'lines', 'source:id,number', 'deliveries.sale:id,number,delivery_id', 'sales:id,number,total,sold_at,sales_document_id'])->find($document->id);
+        $document = SalesDocument::with(['branch.company', 'customer', 'user:id,name', 'salesperson:id,name', 'lines', 'source:id,number,type', 'deliveries.sale:id,number,delivery_id', 'sales:id,number,total,sold_at,sales_document_id'])->find($document->id);
         $done = $document->type === 'order' ? SalesForm::fulfilled($document->id) : [];
         $user = $request->user();
         $numbered = Product::whereIn('id', $document->lines->pluck('product_id'))->where('tracks_serials', true)->pluck('id')->flip();
@@ -214,7 +214,7 @@ class SalesDocumentController extends DocumentController
 
         return [
             ...$document->only('id', 'type', 'number', 'document_date', 'target_date', 'reference', 'note', 'terms', 'discount', 'net', 'tax', 'total', 'created_at', 'source_id'), 'status' => $status,
-            'source_number' => $document->source?->number, 'branch_id' => $document->branch_id, 'branch' => $document->branch->name, 'user' => $document->user->name, 'salesperson' => ($document->salesperson ?? $document->user)->name, 'customer' => $this->customer($document),
+            'source_number' => $document->source?->number, 'source_type' => $document->source?->type, 'branch_id' => $document->branch_id, 'branch' => $document->branch->name, 'user' => $document->user->name, 'salesperson' => ($document->salesperson ?? $document->user)->name, 'customer' => $this->customer($document),
             'lines' => $document->lines->map(fn ($l) => [
                 ...$l->only('id', 'name', 'name_ar', 'unit_name', 'quantity', 'unit_price', 'discount', 'tax_rate', 'price_includes_tax', 'net', 'tax', 'total', 'product_id'), 'done' => $done[SalesForm::key($l)] ?? '0', 'factor' => (float) $l->factor, 'tracks_serials' => isset($numbered[$l->product_id]),
             ]),
@@ -222,7 +222,8 @@ class SalesDocumentController extends DocumentController
             'sales' => $document->sales->map->only('id', 'number', 'total', 'sold_at'),
             'can' => [
                 'edit' => $manage && $document->status === 'open' && ! $done,
-                'order' => $manage && $document->type === 'quotation' && $status === 'open',
+                'proforma' => $manage && $document->type === 'quotation' && $status === 'open',
+                'order' => $manage && in_array($document->type, SalesDocument::OFFERS, true) && $status === 'open',
                 'invoice' => $live && $this->can($user, 'sales.invoice', $document->branch),
                 'deliver' => $live && $document->type === 'order' && $this->can($user, 'sales.deliver', $document->branch),
                 'cancel' => $manage && $document->status === 'open' && ! $done,
