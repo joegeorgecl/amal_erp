@@ -183,6 +183,33 @@ class SalesDocumentTest extends TestCase
             ->assertJsonPath('reason', 'Damaged box')->assertJsonPath('refunds.0', ['method' => 'credit', 'amount' => '20.000']);
     }
 
+    public function test_reports_show_what_waits_for_an_invoice_and_what_became_of_offers(): void
+    {
+        $report = fn (string $path) => $this->send('GET', "reports/$path&company_id=$this->company&from=2026-01-01&to=".now()->toDateString())->assertOk();
+        $quote = $this->write('quotation', [[$this->carton, '3', '23', '3']], '60', ['discount' => '6'])->assertCreated()->json('id');
+        $lost = $this->write('quotation', [[$this->piece, '10', '1.15']], '11.50')->json('id');
+        $this->send('POST', "sales-documents/$lost/status", ['action' => 'cancel'])->assertOk();
+        $order = $this->write('order', [], '60', ['source_id' => $quote, ...$this->fromForm("sales-documents/$quote")])->assertCreated()->json('id');
+        $results = fn (string $type) => array_column($report("offers?type=$type")->json('rows'), 'result', 'id');
+        $this->assertSame([$lost => 'lost', $quote => 'open'], $results('quotation'));
+
+        // One of three cartons left: a third of 60.00 with tax
+        $line = $this->send('GET', "sales-documents/$order")->json('lines.0.id');
+        $delivery = $this->deliver($order, [[$line, '1']])->assertCreated()->json('id');
+        $wrong = $this->deliver($order, [[$line, '1']])->assertCreated()->json('id');
+        $report('not-invoiced?kind=customer')->assertJsonCount(2, 'rows');
+        $this->send('POST', "deliveries/$wrong/cancel")->assertOk();
+        $waiting = $report('not-invoiced?kind=customer')->assertJsonCount(1, 'rows')->assertJsonPath('rows.0.id', $delivery)->json('totals');
+        $this->assertSame([12.0, 17.39], [(float) $waiting['cost'], (float) $waiting['net']]);
+
+        // The invoice for the order counts for the quotation too
+        $this->invoice([], '20', ['delivery_id' => $delivery, ...$this->fromForm("deliveries/$delivery")])->assertCreated();
+        $report('not-invoiced?kind=customer')->assertJsonCount(0, 'rows');
+        $this->assertSame([$lost => 'lost', $quote => 'sold'], $results('quotation'));
+        $this->assertSame([$order => 'sold'], $results('order'));
+        $report('offers?type=quotation')->assertJsonPath('totals', ['documents' => 2, 'sold' => 1, 'total' => '71.500', 'invoiced' => '20.000']);
+    }
+
     public function test_orders_can_be_changed_cancelled_and_closed_only_when_it_makes_sense(): void
     {
         $order = $this->write('order', [[$this->piece, '10', '1.15']], '11.50')->assertCreated()->json('id');

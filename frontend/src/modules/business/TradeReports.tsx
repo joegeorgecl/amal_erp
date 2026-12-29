@@ -7,17 +7,17 @@ import { ReportPage, useFilters, useReport, type Column, type Filters, type Line
 import { movementNames } from './Sales'
 
 type Item = { id: number | string; sku: string; name: string; name_ar: string | null; unit: string | null }
-const cut = (d: { complete: boolean }) => (d.complete ? undefined : 'The list is too long, so only the first 2000 lines are shown. Choose a shorter period or one branch.')
-const money = (...headers: string[]): Column[] => headers.map((header) => ({ header, kind: 'money' }))
-const numbers = (...headers: string[]): Column[] => headers.map((header) => ({ header, kind: 'number' }))
+export const cut = (d: { complete: boolean }) => (d.complete ? undefined : 'The list is too long, so only the first 2000 lines are shown. Choose a shorter period or one branch.')
+export const money = (...headers: string[]): Column[] => headers.map((header) => ({ header, kind: 'money' }))
+export const numbers = (...headers: string[]): Column[] => headers.map((header) => ({ header, kind: 'number' }))
 
-function Choice({ label, options, value, onChange }: { label: string; options: Record<string, string>; value: string; onChange: (v: string) => void }) {
+export function Choice({ label, options, value, onChange }: { label: string; options: Record<string, string>; value: string; onChange: (v: string) => void }) {
   const { t } = useI18n()
   return <Field label={label}>{(id) => <Select id={id} className="w-44!" value={value} onChange={(e) => onChange(e.target.value)}>{Object.entries(options).map(([k, v]) => <option key={k} value={k}>{t(v)}</option>)}</Select>}</Field>
 }
 
 /** The branch column only helps when the figures come from more than one branch. */
-const useManyBranches = (f: Filters) => !f.branch && f.branches.length > 1
+export const useManyBranches = (f: Filters) => !f.branch && f.branches.length > 1
 
 const percent = (profit: string, net: string) => (Number(net) ? Math.round((Number(profit) / Number(net)) * 1000) / 10 : null)
 const billPages: Record<string, string> = { invoice: '/sales-invoices', till: '/sales', return: '/sales-returns', note: '/credit-notes' }

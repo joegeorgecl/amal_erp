@@ -25,7 +25,7 @@ class TradeReports
     /** Longer lists would only be slow. The answer says when something was left out; totals always count everything. */
     private const LIMIT = 2000;
 
-    public function __construct(private Company $company, private ?int $branchId = null) {}
+    public function __construct(protected Company $company, protected ?int $branchId = null) {}
 
     /** What was sold, less what came back. Rounding belongs to the bill and not to one product. */
     public function sales(string $from, string $to, string $by): array
@@ -184,12 +184,12 @@ class TradeReports
     }
 
     /** The name of each product's basic unit. */
-    private function baseUnits(): Builder
+    protected function baseUnits(): Builder
     {
         return DB::table('product_units as pu')->join('units as un', 'un.id', 'pu.unit_id')->where(['pu.company_id' => $this->company->id, 'pu.is_base' => true])->select('pu.product_id', 'un.name as unit');
     }
 
-    private function owned(string $table, string $alias): Builder
+    protected function owned(string $table, string $alias): Builder
     {
         return DB::table($table)->where("$alias.company_id", $this->company->id)->when($this->branchId, fn ($q) => $q->where("$alias.branch_id", $this->branchId));
     }
@@ -201,12 +201,12 @@ class TradeReports
     }
 
     /** The calendar day at the shop of a moment stored in UTC. */
-    private function day(string $column): string
+    protected function day(string $column): string
     {
         return "($column AT TIME ZONE 'UTC' AT TIME ZONE '{$this->company->timezone()}')::date";
     }
 
-    private function list(Builder $query): array
+    protected function list(Builder $query): array
     {
         $rows = $query->limit(self::LIMIT + 1)->get();
 

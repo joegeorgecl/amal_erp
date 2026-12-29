@@ -125,29 +125,60 @@ class Reports
     /** Figures for the VAT return, by the date each document was booked. */
     public function vat(string $from, string $to): array
     {
-        $period = fn (string $source, string $documents, string $alias) => DB::table('journal_entries as e')->where('e.company_id', $this->company->id)->when($this->branchId, fn ($q) => $q->where('e.branch_id', $this->branchId))
-            ->whereBetween('e.entry_date', [$from, $to])->where('e.source_type', $source)->join("$documents as $alias", fn ($j) => $j->whereRaw("$alias.id::text = e.source_id"));
-        $sum = fn (Builder $q, string $rate, string $category, string $line, int $sign = 1) => $q->groupByRaw("$rate, $category")->selectRaw("$rate AS rate, $category AS category, $sign * sum($line.net) AS net, $sign * sum($line.tax) AS tax")->get();
-
-        $sales = $sum($period('sale', 'sales', 's')->join('sale_lines as l', 'l.sale_id', 's.id'), 'l.tax_rate', 'l.tax_category', 'l');
-        $returned = $sum($period('sale_return', 'sale_returns', 's')->join('sale_return_lines as r', 'r.sale_return_id', 's.id')->join('sale_lines as l', 'l.id', 'r.sale_line_id'), 'l.tax_rate', 'l.tax_category', 'r', -1);
-        // Without a VAT number at that time nothing could be claimed back.
-        $bought = $sum($period('purchase', 'purchases', 's')->where('s.tax_recoverable', true)->join('purchase_lines as l', 'l.purchase_id', 's.id'), 'l.tax_rate', "''::text", 'l');
-        $charged = $sum($period('purchase', 'purchases', 's')->where('s.tax_recoverable', true)->join('purchase_charges as l', 'l.purchase_id', 's.id'), 'l.tax_rate', "''::text", 'l');
-        $sentBack = $sum($period('purchase_return', 'purchase_returns', 's')->join('purchases as p', 'p.id', 's.purchase_id')->where('p.tax_recoverable', true)->join('purchase_return_lines as r', 'r.purchase_return_id', 's.id')->join('purchase_lines as l', 'l.id', 'r.purchase_line_id'), 'l.tax_rate', "''::text", 'r', -1);
-        $spent = $sum($period('expense', 'expenses', 's')->where('s.tax_recoverable', true)->join('expense_lines as l', 'l.expense_id', 's.id')->where('l.tax_category', '<>', 'O'), 'l.tax_rate', "''::text", 'l');
-        $undone = $sum(DB::table('journal_entries as e')->where('e.company_id', $this->company->id)->when($this->branchId, fn ($q) => $q->where('e.branch_id', $this->branchId))->whereBetween('e.entry_date', [$from, $to])
-            ->join('journal_entries as o', 'o.id', 'e.reversal_of_id')->where('o.source_type', 'expense')->join('expenses as s', fn ($j) => $j->whereRaw('s.id::text = o.source_id'))->where('s.tax_recoverable', true)
-            ->join('expense_lines as l', 'l.expense_id', 's.id')->where('l.tax_category', '<>', 'O'), 'l.tax_rate', "''::text", 'l', -1);
-
-        $output = $this->merge(['sales' => $sales, 'returns' => $returned]);
-        $input = $this->merge(['purchases' => $bought->concat($charged), 'returns' => $sentBack, 'expenses' => $spent->concat($undone)]);
+        $rows = $this->taxed($from, $to)->groupBy('side', 'kind', 'rate', 'category')->orderByRaw("array_position(ARRAY['sales', 'purchases', 'returns', 'expenses'], kind), rate DESC, category")
+            ->selectRaw("side, kind || ' ' || rate || ' ' || category AS id, kind, rate, category, sum(net) AS net, sum(tax) AS tax")->get()->groupBy('side')
+            ->map(fn ($rows) => $rows->map(fn ($r) => array_diff_key((array) $r, ['side' => 1]))->all());
+        $output = $rows['output'] ?? [];
+        $input = $rows['input'] ?? [];
         $tax = fn (array $rows) => array_reduce($rows, fn ($sum, $r) => bcadd($sum, $r['tax'], 3), '0.000');
         // Entries typed by hand are shown apart, because some of them (paying the tax) do not belong on a return.
         $manual = $this->lines()->whereBetween('e.entry_date', [$from, $to])->join('accounts as a', 'a.id', 'l.account_id')->whereIn('a.system_key', ['vat_output', 'vat_input'])
             ->leftJoin('journal_entries as o', 'o.id', 'e.reversal_of_id')->whereRaw("COALESCE(o.source_type, e.source_type) IN ('manual', 'voucher')")->sum(DB::raw('l.credit - l.debit'));
 
         return ['output' => $output, 'input' => $input, 'totals' => ['output' => $tax($output), 'input' => $tax($input), 'due' => bcsub($tax($output), $tax($input), 3), 'manual' => bcadd((string) $manual, '0', 3)]];
+    }
+
+    /** The documents behind the VAT report, one row for each document and rate. `$type` picks business or private customers. */
+    public function vatDetails(string $from, string $to, string $side, ?string $type): array
+    {
+        $query = fn () => $this->taxed($from, $to)->where('side', $side)->when($type, fn ($q) => $q->where('party_type', $type));
+        $rows = $query()->groupByRaw('page, document_id, number, reference, day, party, party_ar, vat_number, rate, category')->orderBy('day')->orderBy('number')->orderByDesc('rate')->limit(self::LEDGER_LIMIT + 1)
+            ->selectRaw('page, document_id, number, reference, day, party, party_ar, vat_number, rate, category, sum(net) AS net, sum(tax) AS tax, sum(net + tax) AS total')->get();
+
+        return ['rows' => $rows->take(self::LEDGER_LIMIT), 'complete' => $rows->count() <= self::LEDGER_LIMIT,
+            'totals' => $query()->selectRaw('COALESCE(sum(net), 0) AS net, COALESCE(sum(tax), 0) AS tax, COALESCE(sum(net + tax), 0) AS total')->first()];
+    }
+
+    /** Every taxed line by the date it was booked; what came back or was cancelled has a minus. `page` says what kind of document it is on. */
+    private function taxed(string $from, string $to): Builder
+    {
+        $booked = fn () => DB::table('journal_entries as e')->where('e.company_id', $this->company->id)->when($this->branchId, fn ($q) => $q->where('e.branch_id', $this->branchId))->whereBetween('e.entry_date', [$from, $to]);
+        $period = fn (string $source, string $documents) => $booked()->where('e.source_type', $source)->join("$documents as s", fn ($j) => $j->whereRaw('s.id::text = e.source_id'));
+        $pick = fn (Builder $q, string $side, string $kind, string $page, string $number, string $party, string $line, string $category, int $sign = 1) => $q
+            ->selectRaw("'$side' AS side, '$kind' AS kind, $page AS page, s.id AS document_id, $number, e.entry_date AS day, $party, l.tax_rate AS rate, $category AS category, $sign * $line.net AS net, $sign * $line.tax AS tax");
+
+        $customer = 'c.name AS party, c.name_ar AS party_ar, c.vat_number, c.type AS party_type';
+        $vendor = 'c.name AS party, c.name_ar AS party_ar, c.vat_number, NULL::text AS party_type';
+        $payee = 's.payee AS party, NULL::text AS party_ar, s.payee_vat_number AS vat_number, NULL::text AS party_type';
+        // Without a VAT number at that time nothing could be claimed back.
+        $bought = fn () => $period('purchase', 'purchases')->where('s.tax_recoverable', true)->join('vendors as c', 'c.id', 's.vendor_id');
+        $spent = fn (Builder $q) => $q->where('s.tax_recoverable', true)->join('expense_lines as l', 'l.expense_id', 's.id')->where('l.tax_category', '<>', 'O');
+        $undone = $booked()->join('journal_entries as o', 'o.id', 'e.reversal_of_id')->where('o.source_type', 'expense')->join('expenses as s', fn ($j) => $j->whereRaw('s.id::text = o.source_id'));
+
+        $parts = [
+            $pick($period('sale', 'sales')->join('customers as c', 'c.id', 's.customer_id')->join('sale_lines as l', 'l.sale_id', 's.id'),
+                'output', 'sales', "CASE WHEN s.shift_id IS NULL THEN 'invoice' ELSE 'till' END", 's.number, s.reference', $customer, 'l', 'l.tax_category::text'),
+            $pick($period('sale_return', 'sale_returns')->join('sales as p', 'p.id', 's.sale_id')->join('customers as c', 'c.id', 'p.customer_id')->join('sale_return_lines as r', 'r.sale_return_id', 's.id')->join('sale_lines as l', 'l.id', 'r.sale_line_id'),
+                'output', 'returns', 's.kind', 's.number, p.number AS reference', $customer, 'r', 'l.tax_category::text', -1),
+            $pick($bought()->join('purchase_lines as l', 'l.purchase_id', 's.id'), 'input', 'purchases', "'purchase'", 's.number, s.vendor_invoice_number AS reference', $vendor, 'l', "''::text"),
+            $pick($bought()->join('purchase_charges as l', 'l.purchase_id', 's.id'), 'input', 'purchases', "'purchase'", 's.number, s.vendor_invoice_number AS reference', $vendor, 'l', "''::text"),
+            $pick($period('purchase_return', 'purchase_returns')->join('purchases as p', 'p.id', 's.purchase_id')->where('p.tax_recoverable', true)->join('vendors as c', 'c.id', 'p.vendor_id')
+                ->join('purchase_return_lines as r', 'r.purchase_return_id', 's.id')->join('purchase_lines as l', 'l.id', 'r.purchase_line_id'), 'input', 'returns', "'purchase_' || s.kind", 's.number, p.vendor_invoice_number AS reference', $vendor, 'r', "''::text", -1),
+            $pick($spent($period('expense', 'expenses')), 'input', 'expenses', "'expense'", 's.number, s.reference', $payee, 'l', "''::text"),
+            $pick($spent($undone), 'input', 'expenses', "'expense_cancelled'", 's.number, s.reference', $payee, 'l', "''::text", -1),
+        ];
+
+        return DB::query()->fromSub(array_reduce(array_slice($parts, 1), fn (Builder $all, Builder $part) => $all->unionAll($part), $parts[0]), 'x');
     }
 
     public function yearStart(string $date): string
@@ -178,21 +209,5 @@ class Reports
     private function total(array $rows): string
     {
         return array_reduce($rows, fn ($sum, $r) => bcadd($sum, $r['amount'], 3), '0.000');
-    }
-
-    /** @param  array<string, Collection>  $parts  one row for each kind of document, rate and tax category */
-    private function merge(array $parts): array
-    {
-        $out = [];
-        foreach ($parts as $kind => $rows) {
-            foreach ($rows as $r) {
-                $key = "$kind $r->rate $r->category";
-                $out[$key] ??= ['id' => $key, 'kind' => $kind, 'rate' => $r->rate, 'category' => $r->category, 'net' => '0', 'tax' => '0'];
-                $out[$key]['net'] = bcadd($out[$key]['net'], $r->net, 3);
-                $out[$key]['tax'] = bcadd($out[$key]['tax'], $r->tax, 3);
-            }
-        }
-
-        return array_values($out);
     }
 }

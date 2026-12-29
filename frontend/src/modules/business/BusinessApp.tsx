@@ -37,6 +37,7 @@ import { Deliveries, DeliveryPage, SalesDocumentPage, SalesDocuments } from './S
 import { SalesFormPage } from './SalesForm'
 import { SpecialPriceForm, SpecialPricePage, SpecialPrices } from './SpecialPrices'
 import { StartFrom } from './StartFrom'
+import { BalanceConfirmation, ExpenseReport, MasterLists, NotInvoiced, OfferResults, VatDetails } from './DocumentReports'
 import { BillProfit, CashBook, DamageReport, DayBook, FastSlow, PurchaseReport, Reorder, StockMovement } from './TradeReports'
 import { ReturnPage, SalePage, SalesList } from './SalesInvoices'
 import { NewVoucher, VoucherPage, Vouchers } from './Vouchers'
@@ -175,19 +176,25 @@ function Workspace({ name, companies }: { name: string; companies: Company[] }) 
       { to: '/reports/sales', label: 'Sales Report', icon: TrendingUp, show: reports, element: <SalesReport /> },
       { to: '/reports/bill-profit', label: 'Profit per Bill', icon: Coins, show: reports, element: <BillProfit /> },
       { to: '/reports/purchases', label: 'Purchase Report', icon: ShoppingCart, show: reports, element: <PurchaseReport /> },
+      { to: '/reports/offers', label: 'Quotations to Sales', icon: FileQuestion, show: reports, element: <OfferResults /> },
+      { to: '/reports/not-invoiced', label: 'Not Invoiced Yet', icon: Truck, show: reports, element: <NotInvoiced /> },
       { to: '/reports/stock-movement', label: 'Stock Movement', icon: History, show: reports, element: <StockMovement /> },
       { to: '/reports/reorder', label: 'Items to Reorder', icon: BellRing, show: reports, element: <Reorder /> },
       { to: '/reports/fast-slow', label: 'Fast and Slow Items', icon: Gauge, show: reports, element: <FastSlow /> },
       { to: '/reports/damage', label: 'Damage and Adjustments', icon: TriangleAlert, show: reports, element: <DamageReport /> },
+      { to: '/reports/lists', label: 'Lists', icon: ClipboardList, show: reports, element: <MasterLists /> },
     ] },
     { label: 'Account Reports', icon: BarChart3, pages: [
       { to: '/reports/profit-loss', label: 'Profit and Loss', icon: CircleDollarSign, show: reports, element: <ProfitLoss /> },
+      { to: '/reports/expenses', label: 'Expense Report', icon: ReceiptIcon, show: reports, element: <ExpenseReport /> },
       { to: '/reports/receivable', label: 'Who Owes You', icon: UserRoundPlus, show: reports, element: <OpenInvoices kind="customer" key="customer" /> },
       { to: '/reports/payable', label: 'Whom You Owe', icon: UserRoundMinus, show: reports, element: <OpenInvoices kind="vendor" key="vendor" /> },
       { to: '/reports/ledger', label: 'Account Statement', icon: ScrollText, show: reports, element: <Ledger /> },
+      { to: '/reports/balance-confirmation', label: 'Balance Confirmation', icon: FileText, show: reports, element: <BalanceConfirmation /> },
       { to: '/reports/cash-book', label: 'Cash and Bank Book', icon: Landmark, show: reports, element: <CashBook /> },
       { to: '/reports/day-book', label: 'Day Book', icon: CalendarDays, show: reports, element: <DayBook /> },
       { to: '/reports/vat', label: 'VAT Report', icon: Percent, show: reports, element: <VatReport /> },
+      { to: '/reports/vat-details', label: 'VAT Details', icon: Percent, show: reports, element: <VatDetails /> },
       { to: '/reports/balance-sheet', label: 'Balance Sheet', icon: PieChart, show: reports, element: <BalanceSheet /> },
       { to: '/reports/trial-balance', label: 'Trial Balance', icon: Scale, show: reports, element: <TrialBalance /> },
     ] },

@@ -11,6 +11,7 @@ use App\Models\Tenant\Product;
 use App\Models\Tenant\Vendor;
 use App\Services\Access\AccessControl;
 use App\Services\Access\Scope;
+use App\Services\Accounting\DocumentReports;
 use App\Services\Accounting\MoneyAccounts;
 use App\Services\Accounting\Reports;
 use App\Services\Accounting\TradeReports;
@@ -118,6 +119,37 @@ class ReportController extends Controller
         return response()->json($this->reports($request)->dayBook($d['from'], $d['to']));
     }
 
+    public function vatDetails(Request $request): JsonResponse
+    {
+        $d = $request->validate([...self::PERIOD, 'side' => 'required|in:output,input', 'type' => 'nullable|in:B2B,B2C']);
+
+        return response()->json($this->reports($request)->vatDetails($d['from'], $d['to'], $d['side'], $d['type'] ?? null));
+    }
+
+    public function expenses(Request $request): JsonResponse
+    {
+        $d = $request->validate([...self::PERIOD, 'by' => ['required', Rule::in(DocumentReports::EXPENSES_BY)]]);
+
+        return response()->json($this->documents($request)->expenses($d['from'], $d['to'], $d['by']));
+    }
+
+    public function notInvoiced(Request $request): JsonResponse
+    {
+        return response()->json($this->documents($request)->notInvoiced($request->validate(['kind' => 'required|in:customer,vendor'])['kind']));
+    }
+
+    public function offers(Request $request): JsonResponse
+    {
+        $d = $request->validate([...self::PERIOD, 'type' => 'required|in:quotation,proforma,order']);
+
+        return response()->json($this->documents($request)->offers($d['from'], $d['to'], $d['type']));
+    }
+
+    public function lists(Request $request): JsonResponse
+    {
+        return response()->json($this->documents($request)->lists($request->validate(['kind' => 'required|in:customer,vendor,product'])['kind']));
+    }
+
     /** Names to choose from for a statement, cash book or stock history. */
     public function parties(Request $request): JsonResponse
     {
@@ -143,6 +175,11 @@ class ReportController extends Controller
     private function trade(Request $request): TradeReports
     {
         return new TradeReports(...$this->scope($request));
+    }
+
+    private function documents(Request $request): DocumentReports
+    {
+        return new DocumentReports(...$this->scope($request));
     }
 
     /** @return array{Company, ?int} the company and, for the report of one branch, its id */

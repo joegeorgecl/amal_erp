@@ -231,7 +231,8 @@ Route::middleware(ResolveTenant::class)->group(function () {
             Route::get('cash-accounts', [JournalController::class, 'cashAccounts']);
             Route::get('reports/parties', [ReportController::class, 'parties']);
             foreach (['profit-loss' => 'profitLoss', 'balance-sheet' => 'balanceSheet', 'trial-balance' => 'trialBalance', 'ledger' => 'ledger', 'open-invoices' => 'openInvoices', 'vat' => 'vat', 'day-book' => 'dayBook',
-                'sales' => 'sales', 'bills' => 'bills', 'purchases' => 'purchases', 'stock-movement' => 'stockMovement', 'reorder' => 'reorder', 'speed' => 'speed', 'adjustments' => 'adjustments'] as $path => $action) {
+                'sales' => 'sales', 'bills' => 'bills', 'purchases' => 'purchases', 'stock-movement' => 'stockMovement', 'reorder' => 'reorder', 'speed' => 'speed', 'adjustments' => 'adjustments',
+                'vat-details' => 'vatDetails', 'expenses' => 'expenses', 'not-invoiced' => 'notInvoiced', 'offers' => 'offers', 'lists' => 'lists'] as $path => $action) {
                 Route::get("reports/$path", [ReportController::class, $action]);
             }
 

@@ -102,7 +102,7 @@ export function ReportPage({ title, subtitle, filters: f, period = 'range', empt
                 <tr key={l.id} className={`border-t border-slate-200 ${l.style ? styles[l.style] : ''} ${l.to ? 'cursor-pointer hover:bg-brand-soft/60' : ''}`} onClick={l.to ? () => open(l.to!) : undefined}>
                   {sheet.columns.map((c, i) => {
                     const shown = text(l.cells[i], c, company.currency)
-                    return <td key={c.header} className={`px-4 py-2.5 ${numeric(c) ? 'text-end whitespace-nowrap tabular-nums' : ''} ${numeric(c) && Number(l.cells[i]) < 0 ? 'text-red-600' : ''}`}>{numeric(c) || c.kind === 'date' ? <span dir="ltr">{shown}</span> : l.to && i === 0 ? <button type="button" className="text-start text-brand hover:underline"><bdi>{shown}</bdi></button> : <bdi>{shown}</bdi>}</td>
+                    return <td key={c.header} className={`px-4 py-2.5 ${numeric(c) ? 'text-end whitespace-nowrap tabular-nums' : c.header === 'Number' ? 'whitespace-nowrap' : ''} ${numeric(c) && Number(l.cells[i]) < 0 ? 'text-red-600' : ''}`}>{numeric(c) || c.kind === 'date' ? <span dir="ltr">{shown}</span> : l.to && i === 0 ? <button type="button" className="text-start text-brand hover:underline"><bdi>{shown}</bdi></button> : <bdi>{shown}</bdi>}</td>
                   })}
                 </tr>
               ))}
@@ -236,14 +236,14 @@ export function OpenInvoices({ kind }: { kind: 'customer' | 'vendor' }) {
   }} />
 }
 
-const categories: Record<string, string> = { S: 'Standard rate', Z: 'Zero rated', E: 'Exempt', O: 'Outside VAT' }
+export const taxCategories: Record<string, string> = { S: 'Standard rate', Z: 'Zero rated', E: 'Exempt', O: 'Outside VAT' }
 export function VatReport() {
   const { t } = useI18n()
   const f = useFilters('quarter')
   type Row = { id: string; kind: string; rate: string; category: string; net: string; tax: string }
   const { data: d, isLoading, error } = useReport<{ output: Row[]; input: Row[]; totals: Record<'output' | 'input' | 'due' | 'manual', string> }>('vat', f)
   const names: Record<string, string> = { sales: 'Sales', returns: 'Returns', purchases: 'Purchases', expenses: 'Expenses' }
-  const rows = (list: Row[], side: string) => list.map((r): Line => ({ id: side + r.id, cells: [[t(names[r.kind]), r.category ? t(categories[r.category]) : null, `${plain(r.rate)}%`].filter(Boolean).join(' · '), r.net, r.tax] }))
+  const rows = (list: Row[], side: string) => list.map((r): Line => ({ id: side + r.id, cells: [[t(names[r.kind]), r.category ? t(taxCategories[r.category]) : null, `${plain(r.rate)}%`].filter(Boolean).join(' · '), r.net, r.tax] }))
   return <ReportPage title="VAT Report" subtitle="The figures for your VAT return" filters={f} loading={isLoading} error={error} sheet={d && {
     columns: [{ header: 'Description' }, { header: 'Before tax', kind: 'money' }, { header: 'VAT', kind: 'money' }], lines: [
       { id: 'h1', cells: [t('VAT on what you sold')], style: 'head' }, ...rows(d.output, 'o'), { id: 't1', cells: [t('Total'), null, d.totals.output], style: 'total' },

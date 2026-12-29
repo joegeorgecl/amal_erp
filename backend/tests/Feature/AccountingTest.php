@@ -340,6 +340,31 @@ class AccountingTest extends TestCase
         $ledger = $this->report('ledger', ['kind' => 'customer', 'id' => $this->customer])->assertOk()->assertJsonPath('closing', '92.000')->assertJsonPath('complete', true)->json('rows');
         $this->assertSame(['115.000', '92.000'], array_column($ledger, 'balance'));
         $this->report('ledger', ['kind' => 'account', 'id' => $this->accounts['Rent']])->assertJsonPath('closing', '20.000');
+
+        // The documents behind the VAT report add up to it
+        $out = $this->report('vat-details', ['side' => 'output'])->assertOk()->assertJsonCount(2, 'rows')->assertJsonPath('totals', ['net' => '80.000', 'tax' => '12.000', 'total' => '92.000'])->json('rows');
+        $this->assertEqualsCanonicalizing(['invoice', 'return'], array_column($out, 'page'));
+        $this->report('vat-details', ['side' => 'output', 'type' => 'B2B'])->assertJsonCount(2, 'rows');
+        $this->report('vat-details', ['side' => 'output', 'type' => 'B2C'])->assertJsonCount(0, 'rows')->assertJsonPath('totals.tax', '0');
+        $in = $this->report('vat-details', ['side' => 'input'])->assertJsonCount(2, 'rows')->assertJsonPath('totals.tax', '78.000')->json('rows');
+        $this->assertSame('310000000000003', collect($in)->firstWhere('page', 'purchase')['vat_number']);
+
+        // A cancelled expense is not spent, and its VAT goes back
+        $cancelled = $this->expense([['Rent', '11.5', 'VAT 15%'], ['Rent', '5']], '16.5', ['payee' => 'Landlord'])->assertCreated()->json('id');
+        foreach (['category' => 1, 'day' => 1, 'payee' => 2, 'branch' => 1, 'each' => 3] as $by => $count) {
+            $r = $this->report('expenses', ['by' => $by])->assertOk()->assertJsonCount($count, 'rows')->json('totals');
+            $this->assertSame([2, '35.000', '4.500', '39.500'], [$r['expenses'], $r['net'], $r['tax'], $r['total']]);
+        }
+        $this->send('POST', "expenses/$cancelled/cancel", ['reason' => 'x'])->assertOk();
+        $this->report('expenses', ['by' => 'each'])->assertJsonCount(1, 'rows')->assertJsonPath('totals.net', '20.000');
+        $this->report('vat-details', ['side' => 'input'])->assertJsonCount(4, 'rows')->assertJsonPath('totals.tax', '78.000');
+        $this->report('vat')->assertJsonPath('totals.input', '78.000');
+
+        // Lists: balances are those of the books
+        $this->report('lists', ['kind' => 'customer'])->assertOk()->assertJsonPath('totals', ['n' => 1, 'amount' => '92.000'])->assertJsonPath('rows.0.name', 'Hotel');
+        $this->report('lists', ['kind' => 'vendor'])->assertJsonPath('totals', ['n' => 1, 'amount' => '575.000']);
+        $product = $this->report('lists', ['kind' => 'product'])->assertJsonPath('totals', ['n' => 1, 'amount' => '460.000'])->json('rows.0');
+        $this->assertSame(['111', '10.000', 92.0], [$product['barcode'], $product['price'], (float) $product['stock']]);
         $this->report('profit-loss', ['branch_id' => $this->branch])->assertJsonPath('totals.net', '20.000');
         $this->assertBooksAgree();
     }
@@ -427,6 +452,8 @@ class AccountingTest extends TestCase
         $this->assertEquals(['stock' => 9, 'reorder_level' => 10, 'coming' => 3, 'short' => 0], $figures());
         $this->send('POST', "purchase-orders/{$order->json('id')}/receipts", ['uuid' => (string) Str::uuid(), 'lines' => [['purchase_order_line_id' => $order->json('lines.0.id'), 'quantity' => '1']]])->assertCreated();
         $this->assertEquals(['stock' => 10, 'reorder_level' => 10, 'coming' => 2, 'short' => 0], $figures());
+        // What arrived waits for the vendor's invoice
+        $this->report('not-invoiced', ['kind' => 'vendor'])->assertOk()->assertJsonCount(1, 'rows')->assertJsonPath('totals', ['cost' => '5.000', 'net' => '5.000'])->assertJsonPath('rows.0.days', 0)->assertJsonPath('rows.0.name', 'Pepsi');
 
         // Nothing was sold, so the juice is a slow item and not a fast one
         $this->report('speed', ['show' => 'fast'])->assertJsonCount(0, 'rows');
@@ -435,7 +462,8 @@ class AccountingTest extends TestCase
 
         // Somebody who may see the reports of one branch gets nothing of the others
         $manager = $this->staff('Branch Manager');
-        foreach (['bills' => [], 'purchases' => ['by' => 'day'], 'stock-movement' => [], 'reorder' => [], 'speed' => ['show' => 'slow'], 'adjustments' => [], 'day-book' => []] as $name => $query) {
+        foreach (['bills' => [], 'purchases' => ['by' => 'day'], 'stock-movement' => [], 'reorder' => [], 'speed' => ['show' => 'slow'], 'adjustments' => [], 'day-book' => [], 'vat-details' => ['side' => 'output'], 'expenses' => ['by' => 'day'],
+            'not-invoiced' => ['kind' => 'vendor'], 'offers' => ['type' => 'order'], 'lists' => ['kind' => 'customer']] as $name => $query) {
             $this->report($name, $query, $manager)->assertForbidden();
             $this->report($name, [...$query, 'branch_id' => $second], $manager)->assertForbidden();
             $this->report($name, [...$query, 'branch_id' => $this->branch], $manager)->assertOk();
