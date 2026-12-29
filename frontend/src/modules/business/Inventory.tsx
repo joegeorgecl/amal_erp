@@ -118,7 +118,7 @@ export function TransferPage() {
   const missing = r?.can_receive && r.lines.some((l) => Number(arrived[l.id] ?? l.quantity) < Number(l.quantity))
   return (
     <DocPage title={r?.number ?? '…'} status={r && <TransferBadge status={r.status} />} onClose={() => open('/transfers')} onNew={can('inventory.transfer') ? () => open('/transfers/new') : undefined} actions={r && <>
-      <PrintAction auto><PrintSheet title="Stock Transfer" number={r.number} facts={[['Date', when(r.created_at)], ['From', r.from], ['To', r.to], ['Created by', r.user]]} note={r.note} sign={['Sent by', 'Received by']}
+      <PrintAction auto><PrintSheet title="Stock Transfer" branch={r.from} number={r.number} facts={[['Date', when(r.created_at)], ['From', r.from], ['To', r.to], ['Created by', r.user]]} note={r.note} sign={['Sent by', 'Received by']}
         rows={r.lines} columns={[{ header: 'Product', cell: (l) => <Both line={l} /> }, { header: 'Sent', cell: (l) => `${plain(l.quantity)} ${l.unit_name}`, number: true }, { header: 'Arrived', cell: (l) => (l.received_quantity === null ? '' : plain(l.received_quantity)), number: true }]} /></PrintAction>
       {r.can_cancel && <Button variant="danger" disabled={act.isPending} onClick={() => confirm(t('Cancel this transfer? The goods go back to the branch that sent them.')) && act.mutate('cancel')}>{t('Cancel transfer')}</Button>}
       {r.can_receive && <Button variant="primary" disabled={act.isPending || r.lines.some((l) => arrived[l.id] === '' || (Number(arrived[l.id] ?? l.quantity) < Number(l.quantity) && !chosenReady(came[l.id], count(l), l.serials_sent)))} onClick={() => act.mutate('receive')}>{t('Confirm arrival')}</Button>}
@@ -215,7 +215,7 @@ export function AdjustmentPage() {
   const { data: a, error } = useQuery({ queryKey: ['stock-adjustment', id], queryFn: async () => (await api.get<Adjustment>(`stock-adjustments/${id}`)).data })
   return (
     <DocPage title={a?.number ?? '…'} onClose={() => open('/adjustments')} onNew={can('inventory.adjust') ? () => open('/adjustments/new') : undefined} actions={a && <PrintAction auto>
-      <PrintSheet title="Stock Adjustment" number={a.number} facts={[['Date', when(a.created_at)], ['Reason', kinds[a.type]], ['Branch', a.branch], ['Created by', a.user]]} note={a.note} sign={['Counted by', 'Approved by']}
+      <PrintSheet title="Stock Adjustment" branch={a.branch} number={a.number} facts={[['Date', when(a.created_at)], ['Reason', kinds[a.type]], ['Branch', a.branch], ['Created by', a.user]]} note={a.note} sign={['Counted by', 'Approved by']}
         rows={a.lines} columns={[{ header: 'Product', cell: (l) => <Both line={l} /> }, { header: 'Before', cell: (l) => `${l.before} ${l.unit_name}`, number: true }, { header: 'After', cell: (l) => l.after, number: true }, { header: 'Change in value', cell: (l) => amount(company.currency, l.value), number: true }]}
         totals={[['Total', amount(company.currency, a.value)]]} />
     </PrintAction>}>

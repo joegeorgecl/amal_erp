@@ -1,18 +1,26 @@
 import type { ReactNode } from 'react'
 import { ar } from '../../lib/i18n'
 import type { BankDetails } from '../pos/types'
-import { useCompany } from './data'
+import { useBranches, useCompany } from './data'
 
 export type PrintColumn<T> = { header: string; cell: (row: T, index: number) => ReactNode; number?: boolean }
 type Letterhead = { name: string; name_ar: string | null; vat_number?: string | null; registration_number?: string | null; country_code?: string }
 
-/** An A4 page with the company's heading. Labels are in English and Arabic, whatever language the screen uses. */
-export function PrintSheet<T extends { id: number }>({ title, remark, number, company, address, party, facts, columns, rows, totals = [], note, terms, bank, sign }: {
-  title: string; remark?: string; number: string; company?: Letterhead; address?: (string | null | undefined)[]
+/** The branch's paper. Without a branch: that of the first one. The sizes are in index.css. */
+function usePaper(branch: string | null | undefined) {
+  const { company } = useCompany()
+  const mine = useBranches().data?.filter((b) => b.company_id === company.id) ?? []
+  return { a4: 'print-a4', a5: 'print-a5', dot: 'print-dot', 'dot-half': 'print-dot print-dot-half' }[(mine.find((b) => b.name === branch) ?? mine[0])?.document_paper ?? 'a4']
+}
+
+/** A page with the company's heading, on the paper of the branch. Labels are in English and Arabic, whatever language the screen uses. */
+export function PrintSheet<T extends { id: number }>({ title, branch, remark, number, company, address, party, facts, columns, rows, totals = [], note, terms, bank, sign }: {
+  title: string; branch: string | null | undefined; remark?: string; number: string; company?: Letterhead; address?: (string | null | undefined)[]
   party?: { label: string; name: string; lines?: (string | null | undefined)[] }
   facts: [string, ReactNode][]; columns: PrintColumn<T>[]; rows: T[]; totals?: [string, ReactNode][]; note?: string | null; terms?: string | null; bank?: BankDetails; sign?: string[]
 }) {
   const here = useCompany().company
+  const paper = usePaper(branch)
   const head = company ?? here
   const arabic = head.country_code !== 'IN'
   const both = (text: string) => <>{text}{arabic && ar[text] && <> <bdi className="font-normal">{ar[text]}</bdi></>}</>
@@ -21,7 +29,7 @@ export function PrintSheet<T extends { id: number }>({ title, remark, number, co
   ] as [string, string | null | undefined][]).filter(([, v]) => v) : []
   const side = address ?? [here.address, here.city, here.phone]
   return (
-    <div dir="ltr" className="print-a4 bg-white text-[12px] leading-normal text-black">
+    <div dir="ltr" className={`${paper} bg-white text-[12px] leading-normal text-black`}>
       <header className="flex items-start justify-between gap-6 border-b-2 border-black pb-4">
         <div>
           <p className="text-xl font-bold">{head.name}</p>
@@ -54,14 +62,14 @@ export function PrintSheet<T extends { id: number }>({ title, remark, number, co
         ))}</tbody>
       </table>}
       {totals.length > 0 && (
-        <table className="ms-auto mt-4 min-w-72 break-inside-avoid"><tbody>
+        <table className="print-totals ms-auto mt-4 min-w-72 break-inside-avoid"><tbody>
           {totals.map(([k, v]) => <tr key={k} className={k === 'Total' ? 'border-y-2 border-black text-sm font-bold' : ''}><td className="py-1 pe-6">{both(k)}</td><td className="py-1 text-end tabular-nums">{v}</td></tr>)}
         </tbody></table>
       )}
       {note && <p className="mt-6 whitespace-pre-line"><b>{both('Note')}:</b> {note}</p>}
       {terms && <div className="mt-6 break-inside-avoid"><p className="font-bold">{both('Terms and conditions')}</p><p dir="auto" className="whitespace-pre-line">{terms}</p></div>}
       {pay.length > 0 && <div className="mt-6 break-inside-avoid"><p className="font-bold">{both('Bank details')}</p><table><tbody>{pay.map(([k, v]) => <tr key={k}><td className="pe-4 text-slate-600">{both(k)}</td><td className="font-semibold">{v}</td></tr>)}</tbody></table></div>}
-      {sign && <div className="mt-16 flex justify-between gap-10 break-inside-avoid">{sign.map((s) => <p key={s} className="flex-1 border-t border-black pt-1 text-center">{both(s)}</p>)}</div>}
+      {sign && <div className="print-sign mt-16 flex justify-between gap-10 break-inside-avoid">{sign.map((s) => <p key={s} className="flex-1 border-t border-black pt-1 text-center">{both(s)}</p>)}</div>}
     </div>
   )
 }

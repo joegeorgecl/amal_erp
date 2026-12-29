@@ -156,7 +156,7 @@ function EntryPrint({ e }: { e: Entry }) {
   const { company } = useCompany()
   const cash = (v: string) => (Number(v) ? figure(company.currency, v) : '')
   return (
-    <PrintSheet title="Journal Entry" number={e.number} facts={[['Date', date(e.entry_date)], ['Description', e.description], ['Branch', e.branch], ['Created by', e.user]]} rows={e.lines} columns={[
+    <PrintSheet title="Journal Entry" branch={e.branch} number={e.number} facts={[['Date', date(e.entry_date)], ['Description', e.description], ['Branch', e.branch], ['Created by', e.user]]} rows={e.lines} columns={[
       { header: 'Account', cell: (l) => <>{l.account.code} {l.account.name}{l.party && <span className="block text-slate-600">{l.party}</span>}</> }, { header: 'Description', cell: (l) => l.description },
       { header: 'Debit', cell: (l) => cash(l.debit), number: true }, { header: 'Credit', cell: (l) => cash(l.credit), number: true },
     ]} totals={[['Total', `${company.currency} ${cash(e.total)}`]]} sign={['Prepared by', 'Approved by']} />

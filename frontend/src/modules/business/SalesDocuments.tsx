@@ -130,7 +130,7 @@ function DocumentPrint({ document: d }: { document: Document }) {
   const w = words[d.type]
   const cash = (v: string) => amount(company.currency, v)
   return (
-    <PrintSheet title={w.paper} remark={d.type === 'proforma' ? 'This is not a tax invoice' : undefined} number={d.number} party={partyOf(d.customer)} facts={[[w.date, date(d.document_date)], [w.target, d.target_date && date(d.target_date)], ["Customer's order number", d.reference], ['Branch', d.branch], ['Salesperson', d.salesperson]]}
+    <PrintSheet title={w.paper} branch={d.branch} remark={d.type === 'proforma' ? 'This is not a tax invoice' : undefined} number={d.number} party={partyOf(d.customer)} facts={[[w.date, date(d.document_date)], [w.target, d.target_date && date(d.target_date)], ["Customer's order number", d.reference], ['Branch', d.branch], ['Salesperson', d.salesperson]]}
       rows={d.lines} columns={[
         { header: 'Product', cell: (l) => <Both line={l} /> },
         { header: 'Quantity', cell: (l) => `${plain(l.quantity)} ${l.unit_name}`, number: true },
@@ -213,7 +213,7 @@ export function DeliveryPage() {
   const cancel = useMutation({ mutationFn: () => api.post(`deliveries/${id}/cancel`), onSettled: () => client.invalidateQueries() })
   return (
     <DocPage title={d?.number ?? '…'} status={d && <Status type="delivery" status={d.status} />} onClose={() => open('/deliveries')} actions={d && <>
-      <PrintAction auto><PrintSheet title="Delivery Note" number={d.number} party={partyOf(d.customer)} facts={[['Date', when(d.created_at)], ['Order', d.order_number], ["Customer's order number", d.reference], ['Branch', d.branch], ['Driver or vehicle', d.driver], ['Created by', d.user]]}
+      <PrintAction auto><PrintSheet title="Delivery Note" branch={d.branch} number={d.number} party={partyOf(d.customer)} facts={[['Date', when(d.created_at)], ['Order', d.order_number], ["Customer's order number", d.reference], ['Branch', d.branch], ['Driver or vehicle', d.driver], ['Created by', d.user]]}
         rows={d.lines} columns={[{ header: 'Product', cell: (l) => <Both line={l} /> }, { header: 'Quantity', cell: (l) => `${plain(l.quantity)} ${l.unit_name}`, number: true }]} note={d.note} sign={['Delivered by', 'Received by', 'Signature']} /></PrintAction>
       {d.can.cancel && <Button variant="danger" disabled={cancel.isPending} onClick={() => confirm(t('Cancel this delivery? The goods go back into stock.')) && cancel.mutate()}>{t('Cancel delivery')}</Button>}
       <Button onClick={() => open(`/sales-orders/${d.sales_document_id}`)}>{t('Open order')}</Button>

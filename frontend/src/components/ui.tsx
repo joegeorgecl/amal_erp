@@ -37,7 +37,7 @@ export function Field({ label, required, hint, error, children }: { label: strin
         {t(label)} {required && <span className="text-red-500">*</span>}
       </label>
       {children(id)}
-      {hint && !error && <p className="text-xs text-slate-500">{hint}</p>}
+      {hint && !error && <p className="text-xs text-slate-500">{t(hint)}</p>}
       {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
     </div>
   )

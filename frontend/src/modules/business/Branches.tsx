@@ -28,7 +28,10 @@ export function Branches() {
     { name: 'city', label: 'City' },
     { name: 'receipt_header', label: 'Receipt header' },
     { name: 'receipt_footer', label: 'Receipt footer' },
-    { name: 'receipt_width', label: 'Receipt paper', type: 'select', required: true, options: [{ value: 80, label: '80 mm' }, { value: 58, label: '58 mm' }] },
+    { name: 'receipt_width', label: 'Receipt paper', type: 'select', required: true, half: true, hint: 'For bills from the POS', options: [{ value: 58, label: '58 mm' }, { value: 80, label: '80 mm' }, { value: 110, label: '110 mm' }] },
+    { name: 'document_paper', label: 'Document paper', type: 'select', required: true, half: true, hint: 'For invoices, quotations and other documents', options: [
+      { value: 'a4', label: 'A4' }, { value: 'a5', label: 'A5' }, { value: 'dot', label: t('Dot matrix, full page (9.5 × 11 in)') }, { value: 'dot-half', label: t('Dot matrix, half page (9.5 × 5.5 in)') },
+    ] },
     { name: 'is_active', label: 'Active', type: 'switch' },
   ]
   const save = async (values: Values) => {
@@ -48,7 +51,7 @@ export function Branches() {
         { header: '', cell: (b) => b.can_manage && <Button variant="ghost" onClick={() => setEditing(b)}>{t('Edit')}</Button> },
       ]} />
       {editing && <FormSheet title={isNew ? 'Add Branch' : 'Edit Branch'} fields={fields} onSubmit={save} onClose={() => setEditing(null)}
-        initial={isNew ? { is_active: true, receipt_width: 80, company_id: companies?.length === 1 ? companies[0].id : undefined } : { ...(editing as Branch) }} />}
+        initial={isNew ? { is_active: true, receipt_width: 80, document_paper: 'a4', company_id: companies?.length === 1 ? companies[0].id : undefined } : { ...(editing as Branch) }} />}
     </>
   )
 }

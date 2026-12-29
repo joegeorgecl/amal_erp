@@ -47,6 +47,64 @@ button:not(:disabled) {
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;
   }
+  /* Half an A4: the same page, smaller. */
+  @page a5 {
+    size: A5;
+    margin: 8mm;
+  }
+  .print-a5 {
+    page: a5;
+    zoom: 0.8;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  /* Continuous paper with holes at the sides. The needles print no greys, so everything is black on white. */
+  @page dot {
+    size: 241mm 279mm;
+    margin: 8mm 18mm;
+  }
+  @page dot-half {
+    size: 241mm 139.5mm;
+    margin: 5mm 18mm;
+  }
+  .print-dot {
+    page: dot;
+    font-family: 'Courier New', 'Noto Sans Arabic', Tahoma, monospace;
+    font-weight: 600;
+  }
+  .print-dot * {
+    font-family: inherit;
+    color: black !important;
+    background: none !important;
+    border-color: black !important;
+  }
+  /* The Arabic letters of Courier are too thin for needles. */
+  .print-dot bdi {
+    font-family: Tahoma, 'Noto Sans Arabic', sans-serif;
+    font-weight: 700 !important;
+  }
+  .print-dot-half {
+    page: dot-half;
+    zoom: 0.9;
+  }
+  .print-dot-half > header {
+    padding-bottom: 0.25rem;
+  }
+  .print-dot-half > section {
+    margin-block: 0.5rem;
+  }
+  .print-dot-half :is(th, td) {
+    padding-block: 0.125rem;
+  }
+  /* Notes and bank details stand beside the totals. */
+  .print-dot-half > .print-totals {
+    float: right;
+  }
+  .print-dot-half > .print-sign {
+    clear: both;
+    padding-top: 2rem;
+    margin-top: 0;
+  }
 }
 
 .side-scroll {

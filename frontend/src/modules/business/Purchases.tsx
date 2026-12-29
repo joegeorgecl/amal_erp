@@ -189,7 +189,7 @@ function PurchasePrint({ p }: { p: Purchase }) {
   const { company } = useCompany()
   const cash = (v: string) => amount(company.currency, v)
   return (
-    <PrintSheet title="Purchase Invoice" number={p.number} party={{ label: 'Vendor', name: p.vendor.name }} facts={[["Vendor's invoice number", p.vendor_invoice_number], ['Invoice date', date(p.invoice_date)], ['Pay before', p.due_date && date(p.due_date)], ['Branch', p.branch], ['Created by', p.user]]}
+    <PrintSheet title="Purchase Invoice" branch={p.branch} number={p.number} party={{ label: 'Vendor', name: p.vendor.name }} facts={[["Vendor's invoice number", p.vendor_invoice_number], ['Invoice date', date(p.invoice_date)], ['Pay before', p.due_date && date(p.due_date)], ['Branch', p.branch], ['Created by', p.user]]}
       rows={p.lines} columns={[
         { header: 'Product', cell: (l) => <><Both line={l} /><BatchList batches={l.batches} /></> }, { header: 'Quantity', cell: (l) => `${plain(l.quantity)} ${l.unit_name}`, number: true }, { header: 'Price', cell: (l) => cash(l.unit_price), number: true }, { header: 'Total', cell: (l) => cash(l.total), number: true },
       ]}

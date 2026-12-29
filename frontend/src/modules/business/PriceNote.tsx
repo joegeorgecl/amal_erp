@@ -74,7 +74,7 @@ export function VendorNotePage() {
     <DocPage title={r?.number ?? '…'} onClose={() => open(note ? '/debit-notes' : '/purchase-returns')} actions={r && <>
       <Button onClick={() => open(`/purchases/${r.purchase_id}`)}>{t('Open invoice')}</Button>
       <PrintAction auto>
-        <PrintSheet title={note ? 'Debit Note' : 'Purchase Return'} number={r.number} party={{ label: 'Vendor', name: r.vendor.name, lines: [r.vendor.vat_number && `VAT ${r.vendor.vat_number}`] }}
+        <PrintSheet title={note ? 'Debit Note' : 'Purchase Return'} branch={r.branch} number={r.number} party={{ label: 'Vendor', name: r.vendor.name, lines: [r.vendor.vat_number && `VAT ${r.vendor.vat_number}`] }}
           facts={[['Date', when(r.created_at)], ["Vendor's invoice number", r.vendor_invoice_number], ['Invoice date', date(r.invoice_date)], ['Reason', r.reason], ['Branch', r.branch], ['Created by', r.user]]}
           rows={r.lines} columns={[
             { header: 'Product', cell: (l) => <Both line={l} /> },

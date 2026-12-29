@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocation, useNavigate } from 'react-router'
 import { useI18n } from '../lib/i18n'
+import { useBranches } from '../modules/business/data'
 import { Button } from './ui'
 
 // True while a form on screen holds something that is not saved yet.
@@ -88,7 +89,8 @@ export function PrintAction({ label = 'Print', auto, children }: { label?: strin
   const { t } = useI18n()
   const navigate = useNavigate()
   const { state } = useLocation()
-  const [printing, setPrinting] = useState(false)
+  const [wanted, setPrinting] = useState(false)
+  const printing = useBranches().isFetched && wanted // the branch says which paper to use
   const asked = !!auto && !!(state as { print?: boolean } | null)?.print
   useEffect(() => {
     if (!asked) return

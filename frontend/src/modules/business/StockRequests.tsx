@@ -96,7 +96,7 @@ export function StockRequestPage() {
   const act = useMutation({ mutationFn: (action: 'cancel' | 'close') => finish(action), onError: () => client.invalidateQueries() })
   return (
     <DocPage title={r?.number ?? '…'} status={r && <StateBadge status={r.status} />} onClose={() => open('/stock-requests')} onNew={can('inventory.transfer') ? () => open('/stock-requests/new') : undefined} actions={r && <>
-      <PrintAction auto><PrintSheet title="Stock Request" number={r.number} facts={[['Date', when(r.created_at)], ['Requested by', r.branch], ['Asked from', r.from], ['Needed by', r.needed_by && date(r.needed_by)], ['Created by', r.user]]} note={r.note} sign={['Requested by', 'Approved by']}
+      <PrintAction auto><PrintSheet title="Stock Request" branch={r.branch} number={r.number} facts={[['Date', when(r.created_at)], ['Requested by', r.branch], ['Asked from', r.from], ['Needed by', r.needed_by && date(r.needed_by)], ['Created by', r.user]]} note={r.note} sign={['Requested by', 'Approved by']}
         rows={r.lines} columns={[{ header: 'Product', cell: (l) => <Both line={l} /> }, { header: 'Asked for', cell: (l) => `${plain(l.quantity)} ${l.unit_name}`, number: true }, { header: 'Sent', cell: (l) => plain(l.sent), number: true }]} /></PrintAction>
       {r.can.cancel && <Button variant="danger" disabled={act.isPending} onClick={() => confirm(t('Cancel this request?')) && act.mutate('cancel')}>{t('Cancel request')}</Button>}
       {r.can.close && <Button disabled={act.isPending} onClick={() => confirm(t('Close this request? The rest will not be sent.')) && act.mutate('close')}>{t('Close without the rest')}</Button>}

@@ -330,7 +330,8 @@ class SalesDocumentTest extends TestCase
         $put(['prefix' => 'S{YY}/', 'digits' => 3, 'next' => 1])->assertOk();
         $year = now()->format('y');
         $this->assertSame("S$year/001", $sell());
-        $second = $this->send('POST', 'branches', ['company_id' => $this->company, 'code' => 'TWO', 'name' => 'Second', 'receipt_width' => 58])->assertCreated()->assertJsonPath('receipt_width', 58)->json('id');
+        $second = $this->send('POST', 'branches', ['company_id' => $this->company, 'code' => 'TWO', 'name' => 'Second', 'receipt_width' => 110, 'document_paper' => 'a5'])->assertCreated()->assertJsonPath('receipt_width', 110)->assertJsonPath('document_paper', 'a5')->json('id');
+        $this->send('POST', 'branches', ['company_id' => $this->company, 'code' => 'BAD', 'name' => 'Bad', 'receipt_width' => 70, 'document_paper' => 'a3'])->assertStatus(422)->assertJsonValidationErrors(['receipt_width', 'document_paper']);
         $put(['branch_id' => $second, 'prefix' => 'S{YY}/', 'digits' => 3, 'next' => 2])->assertOk()->assertJsonPath('data.0.example', "S$year/002");
         $this->assertSame("S$year/002", $sell());
         Subscription::query()->update(['expires_at' => now()->addYears(2)]);

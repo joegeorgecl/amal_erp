@@ -50,6 +50,7 @@ export type Branch = {
   receipt_header: string | null
   receipt_footer: string | null
   receipt_width: number
+  document_paper: 'a4' | 'a5' | 'dot' | 'dot-half'
   is_active: boolean
   can_manage: boolean
 }

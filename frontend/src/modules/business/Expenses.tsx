@@ -160,7 +160,7 @@ function ExpensePrint({ e }: { e: Expense }) {
   const { company } = useCompany()
   const cash = (v: string) => figure(company.currency, v)
   return (
-    <PrintSheet title="Expense" number={e.number} party={e.payee ? { label: 'Paid to', name: e.payee, lines: [e.payee_vat_number] } : undefined}
+    <PrintSheet title="Expense" branch={e.branch} number={e.number} party={e.payee ? { label: 'Paid to', name: e.payee, lines: [e.payee_vat_number] } : undefined}
       facts={[['Date', date(e.expense_date)], ['Paid from', e.account.name], ['Bill number', e.reference], ['Branch', e.branch], ['Created by', e.user], ...(e.cancelled_at ? [['Status', 'Cancelled'] as [string, string]] : [])]}
       rows={e.lines} columns={[
         { header: 'Kind of expense', cell: (l) => <>{l.account.name}{l.description && <span className="block text-slate-600">{l.description}</span>}</> },

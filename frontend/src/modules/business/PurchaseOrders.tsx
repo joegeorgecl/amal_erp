@@ -146,7 +146,7 @@ function OrderPrint({ order }: { order: Order }) {
   const { company } = useCompany()
   const cash = (v: string) => amount(company.currency, v)
   return (
-    <PrintSheet title="Purchase Order" number={order.number} party={{ label: 'Vendor', name: order.vendor.name }} facts={[['Order date', date(order.order_date)], ['Expected', order.expected_date && date(order.expected_date)], ['Deliver to', order.branch], ['Created by', order.user]]}
+    <PrintSheet title="Purchase Order" branch={order.branch} number={order.number} party={{ label: 'Vendor', name: order.vendor.name }} facts={[['Order date', date(order.order_date)], ['Expected', order.expected_date && date(order.expected_date)], ['Deliver to', order.branch], ['Created by', order.user]]}
       rows={order.lines} columns={[
         { header: 'Product', cell: (l) => <Both line={l} /> }, { header: 'Quantity', cell: (l) => `${plain(l.quantity)} ${l.unit_name}`, number: true }, { header: 'Price', cell: (l) => cash(l.unit_price), number: true },
         { header: 'Discount', cell: (l) => cash(l.discount), number: true }, { header: 'Tax %', cell: (l) => `${Number(l.tax_rate)}%`, number: true }, { header: 'Total', cell: (l) => cash(l.total), number: true },
@@ -227,7 +227,7 @@ export function GoodsReceiptPage() {
   const cancel = useMutation({ mutationFn: () => api.post(`goods-receipts/${id}/cancel`), onSettled: () => client.invalidateQueries() })
   return (
     <DocPage title={r?.number ?? '…'} status={r && <ReceiptBadge status={r.status} />} onClose={() => open('/goods-receipts')} actions={r && <>
-      <PrintAction><PrintSheet title="Goods Received Note" number={r.number} party={{ label: 'Vendor', name: r.vendor.name, lines: [r.vendor.vat_number && `VAT ${r.vendor.vat_number}`] }} facts={[['Date', when(r.created_at)], ['Order', r.order_number], ['Delivery note', r.delivery_note], ['Branch', r.branch], ['Created by', r.user]]}
+      <PrintAction><PrintSheet title="Goods Received Note" branch={r.branch} number={r.number} party={{ label: 'Vendor', name: r.vendor.name, lines: [r.vendor.vat_number && `VAT ${r.vendor.vat_number}`] }} facts={[['Date', when(r.created_at)], ['Order', r.order_number], ['Delivery note', r.delivery_note], ['Branch', r.branch], ['Created by', r.user]]}
         rows={r.lines} columns={[{ header: 'Product', cell: (l) => <><Both line={l} /><BatchList batches={l.batches} /></> }, { header: 'Quantity', cell: (l) => `${plain(l.quantity)} ${l.unit_name}`, number: true }]} sign={['Delivered by', 'Received by']} /></PrintAction>
       {r.status === 'open' && r.can_manage && <>
       <Button variant="danger" disabled={cancel.isPending} onClick={() => confirm(t('Cancel this receipt? The goods will be taken out of stock.')) && cancel.mutate()}>{t('Cancel receipt')}</Button>

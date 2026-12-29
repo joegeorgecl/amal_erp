@@ -223,7 +223,7 @@ function VoucherPrint({ v }: { v: Voucher }) {
   const cash = (x: string) => figure(company.currency, x)
   const receipt = v.type === 'receipt'
   return (
-    <PrintSheet<Invoice> title={receipt ? 'Receipt Voucher' : 'Payment Voucher'} number={v.number} party={{ label: receipt ? 'Received from' : 'Paid to', name: v.party.name, lines: [v.party.name_ar, v.party.vat_number, v.party.mobile, v.party.city] }}
+    <PrintSheet<Invoice> title={receipt ? 'Receipt Voucher' : 'Payment Voucher'} branch={v.branch} number={v.number} party={{ label: receipt ? 'Received from' : 'Paid to', name: v.party.name, lines: [v.party.name_ar, v.party.vat_number, v.party.mobile, v.party.city] }}
       facts={[['Date', date(v.voucher_date)], [receipt ? 'Received in' : 'Paid from', v.account.name], ['Reference', v.reference], ['Branch', v.branch], ['Created by', v.user], ...(v.cancelled_at ? [['Status', 'Cancelled'] as [string, string]] : [])]}
       rows={v.invoices} columns={[{ header: 'Invoice', cell: (i) => i.number }, { header: 'Date', cell: (i) => day(i.date) }, { header: 'Amount', cell: (i) => cash(i.amount), number: true }]}
       totals={[...(Number(v.left) > 0 && v.invoices.length ? [['Left for later invoices', cash(v.left)] as [string, string]] : []), ['Total', `${company.currency} ${cash(v.amount)}`]]} note={v.note} sign={['Paid by', 'Received by']} />

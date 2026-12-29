@@ -89,7 +89,7 @@ export function InvoiceA4({ sale }: { sale: SaleDetail }) {
   const { company, branch, customer } = sale
   const cash = (v: string) => amount(company.currency, v)
   return (
-    <PrintSheet title={company.vat_number ? (customer.type === 'B2B' ? 'Tax Invoice' : 'Simplified Tax Invoice') : 'Invoice'} number={sale.number} company={company} address={[branch.name, branch.address, branch.city, branch.phone]}
+    <PrintSheet title={company.vat_number ? (customer.type === 'B2B' ? 'Tax Invoice' : 'Simplified Tax Invoice') : 'Invoice'} branch={branch.name} number={sale.number} company={company} address={[branch.name, branch.address, branch.city, branch.phone]}
       party={buyer(customer)}
       facts={[['Date', moment(sale.sold_at)], ['Pay before', sale.due_date && day(sale.due_date)], ["Customer's order number", sale.reference], ['Delivery note', sale.delivery_number], ['Salesperson', sale.salesperson]]}
       rows={sale.lines} columns={[
@@ -113,7 +113,7 @@ function CreditNoteA4({ note }: { note: ReturnDetail }) {
   const { sale } = note
   const cash = (v: string) => amount(sale.company.currency, v)
   return (
-    <PrintSheet title="Credit Note" number={note.number} company={sale.company} address={[sale.branch.name, sale.branch.address, sale.branch.city, sale.branch.phone]} party={buyer(sale.customer)}
+    <PrintSheet title="Credit Note" branch={sale.branch.name} number={note.number} company={sale.company} address={[sale.branch.name, sale.branch.address, sale.branch.city, sale.branch.phone]} party={buyer(sale.customer)}
       facts={[['Date', moment(note.returned_at)], ['For invoice', sale.number], ['Invoice date', moment(sale.sold_at)], ['Reason', note.reason], ['Created by', note.user]]}
       rows={note.lines} columns={[
         { header: 'Product', cell: (l) => <><Both line={l} />{l.exemption_reason && <span className="block text-slate-600">{l.exemption_reason}</span>}</> },

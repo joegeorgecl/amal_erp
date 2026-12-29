@@ -99,7 +99,8 @@ class BranchController extends Controller
             'phone' => 'nullable|string|max:30',
             'receipt_header' => 'nullable|string|max:255',
             'receipt_footer' => 'nullable|string|max:255',
-            'receipt_width' => 'integer|in:58,80',
+            'receipt_width' => 'integer|in:58,80,110',
+            'document_paper' => 'string|in:a4,a5,dot,dot-half',
             'is_active' => 'boolean',
         ]);
     }

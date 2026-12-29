@@ -9,13 +9,16 @@ const Row = ({ label, value, strong }: { label: string; value: string; strong?: 
   <div className={`flex justify-between gap-2 ${strong ? 'text-base font-bold' : ''}`}><span><bdi>{label}</bdi></span><span dir="ltr">{value}</span></div>
 )
 
-/** A receipt for 80 or 58 mm printers, in both languages. With `note` it is the credit note of a return. */
+/** What the printer can reach on a roll of this width. */
+const widths: Record<number, string> = { 58: 'max-w-[48mm] text-[10px]', 80: 'max-w-[72mm] text-[12px]', 110: 'max-w-[104mm] text-[14px]' }
+
+/** A receipt for 58, 80 or 110 mm printers, in both languages. With `note` it is the credit note of a return. */
 export function Receipt({ sale, note }: { sale: SaleDetail; note?: ReturnDetail }) {
   const { company, branch, customer } = sale
   const money = (v: string) => amount(company.currency, v)
   const when = (v: string) => new Date(v).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })
   return (
-    <div dir="ltr" className={`mx-auto w-full bg-white leading-snug text-black ${branch.receipt_width === 58 ? 'max-w-[48mm] text-[10px]' : 'max-w-[72mm] text-[12px]'}`}>
+    <div dir="ltr" className={`mx-auto w-full bg-white leading-snug text-black ${widths[branch.receipt_width] ?? widths[80]}`}>
       <div className="text-center">
         <p className="text-base font-bold">{company.name}</p>
         {company.name_ar && <p dir="rtl" className="text-base font-bold">{company.name_ar}</p>}
