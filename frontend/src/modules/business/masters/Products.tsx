@@ -34,7 +34,7 @@ export function Products() {
       { header: 'Tax', cell: (p) => `${p.tax_group.rate}%` },
     ]}
     defaults={{
-      type: 'stock', price_includes_tax: true, category_id: active(categories)?.[0]?.id,
+      type: 'stock', price_includes_tax: true, tracks_expiry: false, category_id: active(categories)?.[0]?.id,
       tax_group_id: active(categories)?.[0]?.tax_group_id ?? active(taxes)?.[0]?.id,
       units: [{ unit_id: units?.find((u) => u.code === 'PCS')?.id ?? 0, is_base: true, factor: 1, selling_price: '', wholesale_price: null, barcode: null }] satisfies Pack[],
     }}
@@ -50,6 +50,7 @@ export function Products() {
       { name: 'cost_price', label: 'Cost price', type: 'number', half: true, hint: 'For one basic unit, before tax' },
       { name: 'price_includes_tax', label: 'Prices include tax', type: 'switch', show: single, hint: 'Turn off if tax is added on top of the selling price' },
       { name: 'reorder_level', label: 'Reorder level', type: 'number', hint: 'Warn when stock falls to this quantity', show: (v) => v.type === 'stock' && single(v) },
+      { name: 'tracks_expiry', label: 'Has an expiry date', type: 'switch', show: (v) => v.type === 'stock', hint: 'For food, medicine and cosmetics. You enter the date when goods arrive, and the first to expire is sold first.' },
       { name: 'description', label: 'Description' },
     ]}
     extra={(values, set, errors) => <>{!single(values) && <p className="rounded-lg bg-brand-soft p-3 text-sm"><span className="font-semibold">{String(values.name)}</span><br />{t('This is one of several sizes or colours. Change the name, category and tax in Sizes & Colours.')}</p>}<Packs fixed={!single(values)} value={values.units as Pack[]} units={active(units) ?? []} onChange={(u) => set('units', u)} errors={errors} /></>} />

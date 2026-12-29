@@ -9,6 +9,8 @@ use App\Services\Companies\Sequence;
 /** Saves a product with its units. Used by the product form and by the import. The values must be checked already. */
 class ProductWriter
 {
+    public function __construct(private BatchService $batches) {}
+
     public const FAMILY_MESSAGE = 'This product is one of several sizes or colours. Change its name, category, brand, tax, reorder level and basic unit in Masters > Sizes & Colours.';
 
     /** All sizes and colours of an article share these. They are changed on the article, not on one size. */
@@ -38,7 +40,12 @@ class ProductWriter
                 }
             }
         }
-        $record->fill($data)->save();
+        $record->fill($data);
+        $switched = $record->exists && $record->isDirty('tracks_expiry');
+        $record->save();
+        if ($switched) {
+            $this->batches->forget($record->id);
+        }
 
         // Clear first, so that swapping barcodes or the basic unit between rows cannot collide on the way.
         $record->units()->whereNotIn('unit_id', array_column($data['units'], 'unit_id'))->delete();

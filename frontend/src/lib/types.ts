@@ -152,6 +152,7 @@ export type Product = Master & {
   category: { id: number; name: string }
   brand: { id: number; name: string } | null
   reorder_level: string | null
+  tracks_expiry: boolean
   tax_group: { id: number; name: string; rate: number }
   units: ProductUnit[]
 }

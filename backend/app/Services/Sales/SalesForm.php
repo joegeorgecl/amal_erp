@@ -2,6 +2,7 @@
 
 namespace App\Services\Sales;
 
+use App\Models\Tenant\Branch;
 use App\Models\Tenant\Customer;
 use App\Models\Tenant\Delivery;
 use App\Models\Tenant\JournalLine;
@@ -9,6 +10,7 @@ use App\Models\Tenant\Product;
 use App\Models\Tenant\SalesDocument;
 use App\Models\Tenant\User;
 use App\Services\Accounting\PostingService;
+use App\Services\Inventory\BatchService;
 use App\Support\Money;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -20,11 +22,13 @@ class SalesForm
     public function products(Collection $products, int $branchId): Collection
     {
         $products->loadMissing(['units.unit', 'taxGroup']);
+        $expired = app(BatchService::class)->expired(Branch::with('company')->find($branchId));
         $held = DB::table('stock_balances')->where('branch_id', $branchId)->whereIn('product_id', $products->pluck('id'))->pluck('quantity', 'product_id');
 
         return $products->map(fn (Product $p) => [
             ...$p->only('id', 'sku', 'name', 'name_ar'), 'tax_rate' => $p->taxGroup->rate, 'includes_tax' => $p->price_includes_tax,
-            'stock' => $p->type === 'stock' ? (float) ($held[$p->id] ?? 0) : null,
+            // Expired goods are still on the shelf, but cannot be sold.
+            'stock' => $p->type === 'stock' ? (float) bcsub($held[$p->id] ?? '0', $expired[$p->id] ?? '0', 6) : null,
             'units' => $p->units->map(fn ($u) => [
                 ...$u->only('id', 'unit_id', 'factor', 'barcode', 'is_base', 'selling_price', 'wholesale_price'), 'name' => $u->unit->name, 'allows_decimals' => $u->unit->allows_decimals,
             ]),

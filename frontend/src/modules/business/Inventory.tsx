@@ -9,6 +9,7 @@ import { useI18n } from '../../lib/i18n'
 import { scale } from '../pos/cart'
 import { useCompany, useMe } from './data'
 import { addLine, BranchField, Facts, LineTable, ProductPicker, useBranchChoice, type DocLine } from './documents'
+import { BatchFields, batchesReady, batchPayload, BatchSelect } from './Expiry'
 import { Both, PrintSheet } from './PrintSheet'
 import { Records, when } from './Sales'
 
@@ -145,13 +146,15 @@ export function NewAdjustment() {
   const [lines, setLines] = useState<DocLine[]>([])
   const [note, setNote] = useState('')
   const save = useMutation({
-    mutationFn: async (print: boolean) => ({ print, id: (await api.post<Adjustment>('stock-adjustments', { uuid, branch_id: branchId, type, note: note || null, lines: lines.map((l) => ({ product_id: l.product.id, quantity: l.quantity, unit_cost: type === 'damage' || l.price === '' ? null : l.price })) })).data.id }),
+    mutationFn: async (print: boolean) => ({ print, id: (await api.post<Adjustment>('stock-adjustments', { uuid, branch_id: branchId, type, note: note || null, lines: lines.map((l) => ({ product_id: l.product.id, quantity: l.quantity, batches: added(l) ? batchPayload(l.batches) : undefined, batch_id: (type === 'damage' && l.batch) || undefined, unit_cost: type === 'damage' || l.price === '' ? null : l.price })) })).data.id }),
     onSuccess: async (a) => { await client.invalidateQueries(); open(`/adjustments/${a.id}`, a.print) },
   })
   const after = (l: DocLine) => Math.round((type === 'damage' ? (l.product.stock ?? 0) - Number(l.quantity) : Number(l.quantity)) * 1000) / 1000
+  // Goods that are added can have an expiry date; without one they are listed under "Without a date".
+  const added = (l: DocLine) => (l.product.tracks_expiry && type !== 'damage' ? Math.max(0, Math.round((after(l) - (l.product.stock ?? 0)) * 1000) / 1000) : 0)
   const hints = { opening: 'Enter the quantity you have now and what one basic unit cost you.', count: 'Enter the quantity you counted on the shelf. The system corrects the difference.', damage: 'Enter how many are damaged or lost. They are taken out of stock.' }
   return (
-    <DocPage title="New Adjustment" onClose={() => open('/adjustments')} actions={<SaveButtons form="adjustment" label="Save" disabled={!lines.length || lines.some((l) => l.quantity === '') || save.isPending} />}>
+    <DocPage title="New Adjustment" onClose={() => open('/adjustments')} actions={<SaveButtons form="adjustment" label="Save" disabled={!lines.length || lines.some((l) => l.quantity === '' || (added(l) > 0 && !batchesReady(l.batches, String(added(l)), false))) || save.isPending} />}>
       <DocForm id="adjustment" dirty={lines.length > 0 && !save.isSuccess} onSave={(print) => save.mutate(print)}>
         <ErrorNote message={save.error ? readError(save.error).message : undefined} />
         <Panel><div className="grid gap-4 sm:grid-cols-2">
@@ -160,7 +163,8 @@ export function NewAdjustment() {
         </div></Panel>
         {/* Counted in basic units, so every product appears once. */}
         <ProductPicker branchId={branchId} onPick={(p) => setLines((l) => { const base = p.units.find((u) => u.is_base) ?? p.units[0]; return addLine(l, { ...p, units: [base] }, base) })} />
-        <LineTable lines={lines} setLines={setLines} cells={[
+        <LineTable lines={lines} setLines={setLines} detail={(l, change) => added(l) > 0 ? <BatchFields past required={false} name={l.product.name} value={l.batches} total={String(added(l))} onChange={(batches) => change({ batches })} />
+          : type === 'damage' && !!l.product.batches?.length && <BatchSelect name={l.product.name} batches={l.product.batches} value={l.batch ?? 0} onChange={(batch) => change({ batch })} />} cells={[
           { header: 'In the system', cell: (l) => l.product.stock },
           { header: 'New quantity', cell: (l) => <span className={after(l) < 0 ? 'font-semibold text-red-600' : 'font-semibold'}>{after(l)}</span> },
           ...(type === 'damage' ? [] : [{ header: 'Cost price', cell: (l: DocLine, change: (p: Partial<DocLine>) => void) => <Input type="number" min={0} step="any" className="w-28!" placeholder={l.product.stock ? t('Average') : plain(l.product.cost_price ?? '0')} aria-label={`${t('Cost price')} ${l.product.name}`} value={l.price} onChange={(e) => change({ price: e.target.value })} /> }]),

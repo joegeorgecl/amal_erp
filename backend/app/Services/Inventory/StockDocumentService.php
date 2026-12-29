@@ -20,7 +20,7 @@ class StockDocumentService
     /**
      * Opening stock and counts set the quantity that is on the shelf. Damage takes the lost quantity away.
      *
-     * @param  list<array{product_id: int, quantity?: string, lost?: string, unit_cost?: ?string}>  $input  in basic units
+     * @param  list<array{product_id: int, quantity?: string, lost?: string, unit_cost?: ?string, batches?: ?array, batch_id?: ?int}>  $input  in basic units
      */
     public function adjust(User $user, Branch $branch, string $uuid, string $type, array $input, ?string $note): StockAdjustment
     {
@@ -51,7 +51,8 @@ class StockDocumentService
                 if ($type === 'damage' && bccomp($change, '0', 6) > 0) {
                     throw new ApiException('invalid_quantity', 'Damaged goods can only lower the quantity.');
                 }
-                $rows[] = ['product' => $product, 'unit' => $unit->name, 'before' => $before, 'after' => $after, 'change' => $change, 'cost' => $line['unit_cost'] ?? null];
+                $rows[] = ['product' => $product, 'unit' => $unit->name, 'before' => $before, 'after' => $after, 'change' => $change, 'cost' => $line['unit_cost'] ?? null,
+                    'batches' => $line['batches'] ?? null, 'batch_id' => $line['batch_id'] ?? null];
             }
             if (! array_filter($rows, fn ($r) => bccomp($r['change'], '0', 6) !== 0)) {
                 throw new ApiException('no_change', 'The stock already has this quantity.');
@@ -144,7 +145,7 @@ class StockDocumentService
                 $cost = Money::toMinor($line->cost, $places);
                 $value = Money::share($cost, '0', $quantity, $line->quantity);
                 if (bccomp($quantity, '0', 3) > 0) {
-                    $this->stock->receive($branch, $products[$line->product_id], StockService::base($quantity, $line->factor), $value, $places, $movement, 'stock_transfer', $transfer->id);
+                    $this->stock->receive($branch, $products[$line->product_id], StockService::base($quantity, $line->factor), $value, $places, $movement, 'stock_transfer', $transfer->id, origins: [['stock_transfer', $transfer->id]]);
                 }
                 if ($status === 'received') {
                     $line->update(['received_quantity' => $quantity]);
@@ -169,14 +170,15 @@ class StockDocumentService
             return 0;
         }
         if ($sign < 0) {
-            return -$this->stock->issue($branch, $row['product'], ltrim($row['change'], '-'), $places, $type, 'stock_adjustment', $id, $note);
+            return -$this->stock->issue($branch, $row['product'], ltrim($row['change'], '-'), $places, $type, 'stock_adjustment', $id, $note, batchId: $row['batch_id']);
         }
         $before = $row['before'];
         // Extra goods are valued at the given cost, or else like the ones already there.
         $value = $row['cost'] !== null || bccomp($before['quantity'], '0', 6) === 0
             ? Money::mulDiv(bcmul($row['change'], (string) ($row['cost'] ?? $row['product']->cost_price), 10), bcpow('10', (string) $places), 1)
             : Money::mulDiv(Money::toMinor($before['value'], $places), $row['change'], $before['quantity']);
-        $this->stock->receive($branch, $row['product'], $row['change'], $value, $places, $type, 'stock_adjustment', $id, $note);
+        $batches = $this->stock->batches->read($branch, $row['product'], $row['batches'], $row['change'], 1, required: false);
+        $this->stock->receive($branch, $row['product'], $row['change'], $value, $places, $type, 'stock_adjustment', $id, $note, $batches);
 
         return $value;
     }

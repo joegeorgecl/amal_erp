@@ -1,16 +1,17 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, Search, Trash2 } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 import { Button, Field, Input, Select, Switch } from '../../components/ui'
 import { api } from '../../lib/api'
 import { amount, decimalsOf, plain } from '../../lib/countries'
 import { useI18n } from '../../lib/i18n'
 import { calculate, scale, unscale } from '../pos/cart'
 import { useAll, useBranches, useCompany } from './data'
+import type { Batch, BatchInput } from './Expiry'
 
 export type PickUnit = { id: number; name: string; factor: number; barcode?: string | null; is_base?: boolean; selling_price?: string; wholesale_price?: string | null }
-export type PickProduct = { id: number; name: string; name_ar: string | null; sku?: string; cost_price?: string; tax_rate: number; includes_tax?: boolean; stock?: number | null; units: PickUnit[] }
-export type DocLine = { key: number; product: PickProduct; unit: number; quantity: string; price: string; discount: string }
+export type PickProduct = { id: number; name: string; name_ar: string | null; sku?: string; cost_price?: string; tax_rate: number; includes_tax?: boolean; stock?: number | null; tracks_expiry?: boolean; batches?: Batch[]; units: PickUnit[] }
+export type DocLine = { key: number; product: PickProduct; unit: number; quantity: string; price: string; discount: string; batches?: BatchInput[]; batch?: number }
 
 export const today = () => new Date().toLocaleDateString('en-CA')
 export const date = (v: string | null) => (v ? <span dir="ltr">{v.slice(0, 10).split('-').reverse().join('/')}</span> : '–')
@@ -83,8 +84,8 @@ export function addLine(lines: DocLine[], product: PickProduct, unit: PickUnit, 
 }
 
 export type Cell = { header: string; cell: (line: DocLine, change: (patch: Partial<DocLine>) => void) => ReactNode; width?: string }
-/** The lines of a document being filled in. `locked` lines came from another document, so only the extra cells can change; `free` ones can still be removed. */
-export function LineTable({ lines, setLines, cells, locked, free, onUnit }: { lines: DocLine[]; setLines: (l: DocLine[]) => void; cells: Cell[]; locked?: boolean; free?: (line: DocLine) => boolean; onUnit?: (line: DocLine, unit: PickUnit) => Partial<DocLine> }) {
+/** The lines of a document being filled in. `detail` is shown below a line that needs more. `locked` lines came from another document, so only the extra cells can change; `free` ones can still be removed. */
+export function LineTable({ lines, setLines, cells, locked, free, onUnit, detail }: { detail?: (line: DocLine, change: (patch: Partial<DocLine>) => void) => ReactNode; lines: DocLine[]; setLines: (l: DocLine[]) => void; cells: Cell[]; locked?: boolean; free?: (line: DocLine) => boolean; onUnit?: (line: DocLine, unit: PickUnit) => Partial<DocLine> }) {
   const { t, lang } = useI18n()
   const change = (key: number) => (patch: Partial<DocLine>) => setLines(lines.map((l) => (l.key === key ? { ...l, ...patch } : l)))
   if (!lines.length) return <p className="rounded-lg border border-dashed border-slate-300 py-8 text-center text-sm text-slate-500">{t('No products added yet')}</p>
@@ -93,8 +94,8 @@ export function LineTable({ lines, setLines, cells, locked, free, onUnit }: { li
       <table className="w-full text-sm">
         <thead className="bg-slate-50 text-slate-500"><tr>{['#', 'Product', 'Quantity', 'Unit', ...cells.map((c) => c.header), ...(locked && !lines.some((l) => free?.(l)) ? [] : [''])].map((h) => <th key={h} scope="col" className="px-2 py-2 text-start font-semibold whitespace-nowrap">{t(h)}</th>)}</tr></thead>
         <tbody>
-          {lines.map((l, i) => (
-            <tr key={l.key} className="border-t border-slate-200">
+          {lines.map((l, i) => { const more = detail?.(l, change(l.key)); return <Fragment key={l.key}>
+            <tr className="border-t border-slate-200">
               <td className="px-2 py-2 text-slate-400">{i + 1}</td>
               <td className="min-w-40 px-2 py-2"><bdi>{(lang === 'ar' && l.product.name_ar) || l.product.name}</bdi></td>
               <td className="px-2 py-2">{locked ? plain(l.quantity) : <Input type="number" min={0} step="any" required className="w-24!" aria-label={`${t('Quantity')} ${l.product.name}`} value={l.quantity} onChange={(e) => change(l.key)({ quantity: e.target.value })} />}</td>
@@ -106,7 +107,8 @@ export function LineTable({ lines, setLines, cells, locked, free, onUnit }: { li
               {cells.map((c) => <td key={c.header} className={`px-2 py-2 ${c.width ?? ''}`}>{c.cell(l, change(l.key))}</td>)}
               {(!locked || free?.(l)) && <td className="px-2"><Button variant="ghost" className="px-2! text-red-600!" aria-label={`${t('Remove')} ${l.product.name}`} onClick={() => setLines(lines.filter((x) => x.key !== l.key))}><Trash2 size={16} /></Button></td>}
             </tr>
-          ))}
+            {more && <tr><td /><td colSpan={99} className="px-2 pb-3">{more}</td></tr>}
+          </Fragment> })}
         </tbody>
       </table>
     </div>
@@ -175,7 +177,7 @@ function Charges({ pricing: { value, set } }: { pricing: ReturnType<typeof usePr
 }
 
 /** `invoice`: a vendor's invoice, which can also have rounding and extra charges. */
-export function PricingEditor({ pricing, branchId, locked, invoice }: { pricing: ReturnType<typeof usePricing>; branchId: number; locked?: boolean; invoice?: boolean }) {
+export function PricingEditor({ pricing, branchId, locked, invoice, detail }: { detail?: Parameters<typeof LineTable>[0]['detail']; pricing: ReturnType<typeof usePricing>; branchId: number; locked?: boolean; invoice?: boolean }) {
   const { t } = useI18n()
   const { company } = useCompany()
   const { value, set, totals, places, currency, total, suggest } = pricing
@@ -189,7 +191,7 @@ export function PricingEditor({ pricing, branchId, locked, invoice }: { pricing:
       </div>
       {value.withTax && !company.vat_number && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">{t('Your company has no VAT number, so the VAT becomes part of the cost of the goods.')}</p>}
       {!locked && <ProductPicker branchId={branchId} onPick={(p, u) => set({ lines: addLine(value.lines, p, u, suggest(p, u)) })} />}
-      <LineTable lines={value.lines} setLines={(lines) => set({ lines })} locked={locked} onUnit={(l, u) => ({ price: suggest(l.product, u) })} cells={[
+      <LineTable lines={value.lines} setLines={(lines) => set({ lines })} locked={locked} detail={detail} onUnit={(l, u) => ({ price: suggest(l.product, u) })} cells={[
         { header: 'Price', cell: (l, change) => <Input type="number" min={0} step="any" required className="w-28!" aria-label={`${t('Price')} ${l.product.name}`} value={l.price} onChange={(e) => change({ price: e.target.value })} /> },
         { header: 'Discount', cell: (l, change) => <Input type="number" min={0} step="any" placeholder="0" className="w-24!" aria-label={`${t('Discount')} ${l.product.name}`} value={l.discount} onChange={(e) => change({ discount: e.target.value })} /> },
         { header: 'Total', cell: (l) => <span dir="ltr" className="font-medium whitespace-nowrap">{show(totals.lines[index.get(l.key)!]?.total ?? 0n)}</span> },

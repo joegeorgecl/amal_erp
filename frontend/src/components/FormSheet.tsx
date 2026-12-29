@@ -51,7 +51,7 @@ export function FormSheet({ title, description, fields, initial, submitLabel = '
           {(typeof fields === 'function' ? fields(values) : fields).filter((f) => f.show?.(values) ?? true).map((f) => (
             <div key={f.name} className={f.half ? 'col-span-2 sm:col-span-1' : 'col-span-2'}>
               {f.type === 'switch' ? (
-                <div className="flex items-center justify-between rounded-lg border border-slate-200 p-4">
+                <div className="flex items-center justify-between gap-4 rounded-lg border border-slate-200 p-4">
                   <div><p className="text-sm font-semibold">{t(f.label)}</p>{f.hint && <p className="text-xs text-slate-500">{f.hint}</p>}</div>
                   <Switch checked={!!values[f.name]} onChange={(v) => set(f.name, v)} label={t(f.label)} />
                 </div>

@@ -7,6 +7,7 @@ use App\Models\Tenant\Product;
 use App\Models\Tenant\PurchaseOrder;
 use App\Models\Tenant\Vendor;
 use App\Services\Access\AccessControl;
+use App\Services\Inventory\BatchService;
 use App\Services\Purchases\PurchaseService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -81,7 +82,7 @@ class PurchaseOrderController extends DocumentController
         $order = $this->document($request, PurchaseOrder::class, $id, 'purchases.manage');
         $data = $request->validate([
             'uuid' => 'required|uuid', 'delivery_note' => 'nullable|string|max:100', 'lines' => 'required|array|min:1|max:300',
-            'lines.*.purchase_order_line_id' => 'required|integer|distinct', 'lines.*.quantity' => ['required', ...self::QUANTITY],
+            'lines.*.purchase_order_line_id' => 'required|integer|distinct', 'lines.*.quantity' => ['required', ...self::QUANTITY], ...BatchService::RULES,
         ]);
         $receipt = $this->purchases->receive($request->user(), $order, $this->strings($data, self::FIGURES));
 
@@ -110,13 +111,14 @@ class PurchaseOrderController extends DocumentController
         $products = Product::with('taxGroup')->whereIn('id', $r->lines->pluck('product_id'))->get()->keyBy('id');
         $orderedCost = $order->lines->sum(fn ($l) => (float) $l->net + ($r->branch->company->vat_number === null ? (float) $l->tax : 0));
         $vendor = $r->vendor;
+        $batches = BatchService::of('goods_receipt', $r->id);
 
         return response()->json([
             ...$r->only('id', 'number', 'created_at', 'delivery_note', 'value', 'branch_id'), 'vendor' => $vendor->only('id', 'name', 'vat_number'), 'branch' => $r->branch->name, 'user' => $r->user->name,
             'order_number' => $order->number, 'purchase_number' => $r->purchase?->number, 'status' => self::receiptStatus($r),
             'with_tax' => $order->with_tax, 'prices_include_tax' => $order->prices_include_tax, 'discount' => $orderedCost > 0 ? bcdiv(bcmul($order->discount, $r->value, 6), (string) round($orderedCost, 3), 2) : '0',
             'lines' => $r->lines->map(fn ($l) => [
-                ...$l->only('id', 'name', 'name_ar', 'unit_name', 'quantity', 'cost'), 'unit_price' => $ordered[$l->purchase_order_line_id]->unit_price, 'tax_rate' => $products[$l->product_id]->taxGroup->rate,
+                ...$l->only('id', 'name', 'name_ar', 'unit_name', 'quantity', 'cost'), 'unit_price' => $ordered[$l->purchase_order_line_id]->unit_price, 'tax_rate' => $products[$l->product_id]->taxGroup->rate, 'batches' => $batches[$l->product_id] ?? [],
                 // A line discount was given on the whole ordered quantity, so this delivery gets its share.
                 'discount' => bcdiv(bcmul($ordered[$l->purchase_order_line_id]->discount, $l->quantity, 6), $ordered[$l->purchase_order_line_id]->quantity, 2),
             ]),
@@ -147,6 +149,7 @@ class PurchaseOrderController extends DocumentController
     {
         $order = PurchaseOrder::with(['branch.company', 'vendor', 'user:id,name', 'lines', 'receipts'])->find($order->id);
         $received = PurchaseService::received($order->id);
+        $dated = Product::whereIn('id', $order->lines->pluck('product_id'))->where('tracks_expiry', true)->pluck('id')->flip();
         $units = DB::table('product_units')->whereIn('product_id', $order->lines->pluck('product_id'))->get()->keyBy(fn ($u) => "$u->product_id-$u->unit_id");
         $user = $request->user();
         $live = $order->receipts->whereNull('cancelled_at');
@@ -157,7 +160,7 @@ class PurchaseOrderController extends DocumentController
             'vendor' => $order->vendor->only('id', 'name', 'vat_number'), 'branch' => $order->branch->name, 'user' => $order->user->name,
             'lines' => $order->lines->map(fn ($l) => [
                 ...$l->only('id', 'product_id', 'name', 'name_ar', 'unit_name', 'quantity', 'unit_price', 'discount', 'tax_rate', 'total'), 'received' => $received[$l->id] ?? '0',
-                'product_unit_id' => $units["$l->product_id-$l->unit_id"]->id ?? null,
+                'product_unit_id' => $units["$l->product_id-$l->unit_id"]->id ?? null, 'tracks_expiry' => isset($dated[$l->product_id]),
             ]),
             'receipts' => $order->receipts->map(fn ($r) => [...$r->only('id', 'number', 'created_at'), 'cancelled' => $r->cancelled_at !== null])->values(),
             'can' => [

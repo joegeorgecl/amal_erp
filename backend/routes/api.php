@@ -155,6 +155,8 @@ Route::middleware(ResolveTenant::class)->group(function () {
             Route::get('stock', [StockController::class, 'index']);
             Route::post('stock/adjust', [StockController::class, 'adjust']);
             Route::get('stock/products', [StockController::class, 'products']);
+            Route::get('stock/expiry', [StockController::class, 'expiry']);
+            Route::post('stock/expiry', [StockController::class, 'setExpiry']);
             Route::get('stock/{id}/movements', [StockController::class, 'movements'])->whereNumber('id');
             Route::get('stock-adjustments', [StockController::class, 'adjustments']);
             Route::post('stock-adjustments', [StockController::class, 'storeAdjustment']);

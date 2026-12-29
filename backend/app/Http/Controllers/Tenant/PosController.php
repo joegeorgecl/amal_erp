@@ -14,6 +14,7 @@ use App\Models\Tenant\Shift;
 use App\Models\Tenant\User;
 use App\Services\Access\AccessControl;
 use App\Services\Access\Scope;
+use App\Services\Inventory\BatchService;
 use App\Services\Sales\SaleService;
 use App\Support\ApiException;
 use Illuminate\Http\JsonResponse;
@@ -94,6 +95,7 @@ class PosController extends Controller
     {
         $shift = $this->requireShift($request);
         $stock = DB::table('stock_balances')->where('branch_id', $shift->branch_id)->pluck('quantity', 'product_id');
+        $expired = app(BatchService::class)->expired(Branch::with('company')->find($shift->branch_id));
 
         return response()->json([
             'categories' => Category::where(['company_id' => $shift->company_id, 'is_active' => true])->orderBy('name')->get(['id', 'parent_id', 'name', 'name_ar']),
@@ -104,7 +106,7 @@ class PosController extends Controller
                 ->where(fn ($q) => $q->whereNull('system_key')->orWhereHas('units', fn ($u) => $u->where('selling_price', '>', 0)))->orderBy('name')->get()
                 ->map(fn (Product $p) => [
                     'id' => $p->id, 'sku' => $p->sku, 'name' => $p->name, 'name_ar' => $p->name_ar, 'category_id' => $p->category_id, 'family_id' => $p->family_id, 'variant' => $p->variant, 'includes_tax' => $p->price_includes_tax,
-                    'tax_rate' => (string) $p->taxGroup->getRawOriginal('rate'), 'stock' => $p->type === 'stock' ? (float) ($stock[$p->id] ?? 0) : null,
+                    'tax_rate' => (string) $p->taxGroup->getRawOriginal('rate'), 'stock' => $p->type === 'stock' ? (float) bcsub($stock[$p->id] ?? '0', $expired[$p->id] ?? '0', 6) : null,
                     'units' => $p->units->map(fn ($u) => [
                         'id' => $u->id, 'name' => $u->unit->name, 'name_ar' => $u->unit->name_ar, 'factor' => $u->factor, 'decimals' => $u->unit->allows_decimals,
                         'price' => $u->selling_price, 'wholesale_price' => $u->wholesale_price, 'barcode' => $u->barcode,

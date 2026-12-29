@@ -57,6 +57,7 @@ class ProductController extends MasterController
             'brand_id' => ['nullable', 'integer', $this->ref('brands', $companyId)],
             'tax_group_id' => ['required', 'integer', $this->ref('tax_groups', $companyId)],
             'price_includes_tax' => 'required|boolean',
+            'tracks_expiry' => 'sometimes|boolean',
             'cost_price' => 'nullable|numeric|min:0|max:999999999|decimal:0,4',
             'reorder_level' => 'nullable|numeric|min:0|max:999999999|decimal:0,3',
             'units' => 'required|array|min:1|max:10',

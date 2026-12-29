@@ -175,7 +175,7 @@ class SalesDocumentService
             $this->stock->lock($branch, $products->where('type', 'stock')->pluck('id')->all());
             foreach ($delivery->lines as $line) {
                 if ($products[$line->product_id]->type === 'stock') {
-                    $this->stock->receive($branch, $products[$line->product_id], StockService::base($line->quantity, $line->factor), Money::toMinor($line->cost, $places), $places, 'delivery_cancelled', 'delivery', $delivery->id);
+                    $this->stock->receive($branch, $products[$line->product_id], StockService::base($line->quantity, $line->factor), Money::toMinor($line->cost, $places), $places, 'delivery_cancelled', 'delivery', $delivery->id, origins: [['delivery', $delivery->id]]);
                 }
             }
             $total = Money::toMinor($delivery->value, $places);

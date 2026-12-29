@@ -8,6 +8,7 @@ import { amount, money, plain } from '../../lib/countries'
 import { useI18n } from '../../lib/i18n'
 import { useCompany, useMe } from './data'
 import { BranchField, date, emptyPricing, Facts, PricingEditor, today, useBranchChoice, usePricing, VendorField, type Pricing } from './documents'
+import { BatchFields, BatchList, batchesReady, batchPayload, type Batch, type BatchInput } from './Expiry'
 import { Both, PrintSheet } from './PrintSheet'
 import { Records, when } from './Sales'
 
@@ -15,7 +16,7 @@ type OrderRow = { id: number; number: string; order_date: string; expected_date:
 type Order = {
   id: number; number: string; status: string; order_date: string; expected_date: string | null; with_tax: boolean; prices_include_tax: boolean; discount: string; net: string; tax: string; total: string; note: string | null
   branch_id: number; branch: string; user: string; vendor: { id: number; name: string }
-  lines: { id: number; product_id: number; product_unit_id: number | null; name: string; name_ar: string | null; unit_name: string; quantity: string; unit_price: string; discount: string; tax_rate: string; total: string; received: string }[]
+  lines: { id: number; product_id: number; product_unit_id: number | null; name: string; name_ar: string | null; unit_name: string; quantity: string; unit_price: string; discount: string; tax_rate: string; total: string; received: string; tracks_expiry: boolean }[]
   receipts: { id: number; number: string; created_at: string; cancelled: boolean }[]
   can: Record<'edit' | 'approve' | 'receive' | 'cancel' | 'close', boolean>
 }
@@ -160,13 +161,15 @@ function ReceiveForm({ order, onClose }: { order: Order; onClose: () => void }) 
   const open = order.lines.map((l) => ({ ...l, left: Math.round((Number(l.quantity) - Number(l.received)) * 1000) / 1000 })).filter((l) => l.left > 0)
   const [quantities, setQuantities] = useState<Record<number, string>>(() => Object.fromEntries(open.map((l) => [l.id, String(l.left)])))
   const [note, setNote] = useState('')
+  const [batches, setBatches] = useState<Record<number, BatchInput[]>>({})
   const lines = open.filter((l) => Number(quantities[l.id]) > 0)
+  const dated = lines.every((l) => !l.tracks_expiry || batchesReady(batches[l.id], quantities[l.id]))
   const save = useMutation({
-    mutationFn: () => api.post(`purchase-orders/${order.id}/receipts`, { uuid, delivery_note: note || null, lines: lines.map((l) => ({ purchase_order_line_id: l.id, quantity: quantities[l.id] })) }),
+    mutationFn: () => api.post(`purchase-orders/${order.id}/receipts`, { uuid, delivery_note: note || null, lines: lines.map((l) => ({ purchase_order_line_id: l.id, quantity: quantities[l.id], batches: l.tracks_expiry ? batchPayload(batches[l.id]) : undefined })) }),
     onSuccess: async () => { await client.invalidateQueries(); onClose() },
   })
   return (
-    <DocPage title="Receive goods" description={`${order.number} · ${order.vendor.name}`} onClose={onClose} actions={<SaveButtons form="receive" label="Add to stock" print={false} disabled={!lines.length || save.isPending} />}>
+    <DocPage title="Receive goods" description={`${order.number} · ${order.vendor.name}`} onClose={onClose} actions={<SaveButtons form="receive" label="Add to stock" print={false} disabled={!lines.length || !dated || save.isPending} />}>
       <DocForm id="receive" dirty={!save.isSuccess} onSave={() => save.mutate()}>
         <ErrorNote message={save.error ? readError(save.error).message : undefined} />
         <p className="text-sm text-slate-600">{t('Enter what really arrived. You can receive the rest later.')}</p>
@@ -175,6 +178,7 @@ function ReceiveForm({ order, onClose }: { order: Order; onClose: () => void }) 
           { header: 'Ordered', cell: (l) => `${plain(l.quantity)} ${l.unit_name}` },
           { header: 'Still expected', cell: (l) => l.left },
           { header: 'Arrived', cell: (l) => <Input type="number" min={0} max={l.left} step="any" className="w-28!" aria-label={`${t('Quantity')} ${l.name}`} value={quantities[l.id]} onChange={(e) => setQuantities((q) => ({ ...q, [l.id]: e.target.value }))} /> },
+          ...(open.some((l) => l.tracks_expiry) ? [{ header: 'Expiry date', cell: (l: (typeof open)[number]) => l.tracks_expiry && Number(quantities[l.id]) > 0 && <BatchFields name={l.name} value={batches[l.id]} total={quantities[l.id]} onChange={(b) => setBatches((all) => ({ ...all, [l.id]: b }))} /> }] : []),
         ]} />
         <Field label="Vendor's delivery note number">{(id) => <Input id={id} maxLength={100} value={note} onChange={(e) => setNote(e.target.value)} />}</Field>
       </DocForm>
@@ -185,7 +189,7 @@ function ReceiveForm({ order, onClose }: { order: Order; onClose: () => void }) 
 type ReceiptRow = { id: number; number: string; created_at: string; value: string; vendor: string; branch: string; user: string; order_number: string; purchase_number: string | null; status: string }
 export type Receipt = Omit<ReceiptRow, 'vendor'> & {
   branch_id: number; delivery_note: string | null; vendor: { id: number; name: string; vat_number: string | null }; with_tax: boolean; prices_include_tax: boolean; discount: string; can_manage: boolean
-  lines: { id: number; name: string; name_ar: string | null; unit_name: string; quantity: string; cost: string; unit_price: string; discount: string; tax_rate: number }[]
+  lines: { id: number; name: string; name_ar: string | null; unit_name: string; quantity: string; cost: string; unit_price: string; discount: string; tax_rate: number; batches: Batch[] }[]
 }
 function ReceiptBadge({ status }: { status: string }) {
   const { t } = useI18n()
@@ -220,7 +224,7 @@ export function GoodsReceiptPage() {
   return (
     <DocPage title={r?.number ?? '…'} status={r && <ReceiptBadge status={r.status} />} onClose={() => open('/goods-receipts')} actions={r && <>
       <PrintAction><PrintSheet title="Goods Received Note" number={r.number} party={{ label: 'Vendor', name: r.vendor.name, lines: [r.vendor.vat_number && `VAT ${r.vendor.vat_number}`] }} facts={[['Date', when(r.created_at)], ['Order', r.order_number], ['Delivery note', r.delivery_note], ['Branch', r.branch], ['Created by', r.user]]}
-        rows={r.lines} columns={[{ header: 'Product', cell: (l) => <Both line={l} /> }, { header: 'Quantity', cell: (l) => `${plain(l.quantity)} ${l.unit_name}`, number: true }]} sign={['Delivered by', 'Received by']} /></PrintAction>
+        rows={r.lines} columns={[{ header: 'Product', cell: (l) => <><Both line={l} /><BatchList batches={l.batches} /></> }, { header: 'Quantity', cell: (l) => `${plain(l.quantity)} ${l.unit_name}`, number: true }]} sign={['Delivered by', 'Received by']} /></PrintAction>
       {r.status === 'open' && r.can_manage && <>
       <Button variant="danger" disabled={cancel.isPending} onClick={() => confirm(t('Cancel this receipt? The goods will be taken out of stock.')) && cancel.mutate()}>{t('Cancel receipt')}</Button>
       <Button variant="primary" onClick={() => open(`/purchases/new?receipt=${r.id}`)}>{t('Enter vendor invoice')}</Button></>}
@@ -228,7 +232,7 @@ export function GoodsReceiptPage() {
       <ErrorNote message={error || cancel.error ? readError(error ?? cancel.error).message : undefined} />
       {r && <>
         <Panel><Facts items={[['Vendor', r.vendor.name], ['Branch', r.branch], ['Date', when(r.created_at)], ['Order', r.order_number], ['Invoice', r.purchase_number], ['Delivery note', r.delivery_note], ['Created by', r.user]]} /></Panel>
-        <Table rows={r.lines} columns={[{ header: 'Product', cell: (l) => l.name }, { header: 'Quantity', cell: (l) => `${plain(l.quantity)} ${l.unit_name}` }, { header: 'Value at cost', cell: (l) => <span dir="ltr">{money(company.currency, l.cost)}</span> }]} />
+        <Table rows={r.lines} columns={[{ header: 'Product', cell: (l) => <>{l.name}<BatchList batches={l.batches} /></> }, { header: 'Quantity', cell: (l) => `${plain(l.quantity)} ${l.unit_name}` }, { header: 'Value at cost', cell: (l) => <span dir="ltr">{money(company.currency, l.cost)}</span> }]} />
       </>}
     </DocPage>
   )

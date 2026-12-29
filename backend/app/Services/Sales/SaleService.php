@@ -364,7 +364,8 @@ class SaleService
             foreach ($rows as $row) {
                 $product = $products[$row['line']->product_id];
                 if ($row['restocked'] && $product->type === 'stock') {
-                    $this->stock->receive($branch, $product, StockService::base($row['quantity'], $row['line']->factor), $row['cost'], $places, 'return', 'sale_return', $return->id);
+                    $this->stock->receive($branch, $product, StockService::base($row['quantity'], $row['line']->factor), $row['cost'], $places, 'return', 'sale_return', $return->id,
+                        origins: [['sale', $sale->id], ...($sale->delivery_id ? [['delivery', $sale->delivery_id]] : [])]);
                 }
                 $return->lines()->create([
                     'sale_id' => $sale->id, 'sale_line_id' => $row['line']->id, 'quantity' => $row['quantity'], 'restocked' => $row['restocked'],
@@ -399,7 +400,7 @@ class SaleService
         $leftTax = Money::toMinor($line->tax, $places) - $tax;
         $left = Money::toMinor($line->net, $places) - $net + $leftTax;
         if ($amount <= 0 || $amount > $left) {
-            throw new ApiException('too_much', "At most ".bcadd(Money::fromMinor($left, $places), '0', $places)." can be taken off \"$line->name\".");
+            throw new ApiException('too_much', 'At most '.bcadd(Money::fromMinor($left, $places), '0', $places)." can be taken off \"$line->name\".");
         }
         $tax = Money::mulDiv($amount, $leftTax, $left);
 

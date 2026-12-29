@@ -9,11 +9,12 @@ import { useI18n } from '../../lib/i18n'
 import type { Paginated } from '../../lib/types'
 import { methodNames, type Method } from '../pos/types'
 import { useBranches, useCompany, useMe } from './data'
+import { BatchList, type Batch } from './Expiry'
 
 export const when = (v: string) => <span dir="ltr">{new Date(v).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })}</span>
 
 /** A searchable list of finished records. */
-export function Records<T extends { id: number }>({ path, title, subtitle, columns, params, tools, summary, searchable = true, action, onAction }: { path: string; summary?: (search: string) => React.ReactNode; title: string; subtitle: string; action?: string; onAction?: () => void; columns: Column<T>[]; params: Record<string, unknown>; tools?: React.ReactNode; searchable?: boolean }) {
+export function Records<T extends { id: number | string }>({ path, title, subtitle, columns, params, tools, summary, searchable = true, action, onAction }: { path: string; summary?: (search: string) => React.ReactNode; title: string; subtitle: string; action?: string; onAction?: () => void; columns: Column<T>[]; params: Record<string, unknown>; tools?: React.ReactNode; searchable?: boolean }) {
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
   const { data, isLoading, error } = useQuery({ queryKey: ['records', path, params, search, page], placeholderData: keepPreviousData, queryFn: async () => (await api.get<Paginated<T>>(path, { params: { ...params, search, page } })).data })
@@ -76,12 +77,12 @@ export function Shifts() {
   )
 }
 
-type StockRow = { id: number; sku: string; name: string; name_ar: string | null; unit: string; quantity: number; value: string; cost_price: string; reorder_level: string | null }
+type StockRow = { id: number; sku: string; name: string; name_ar: string | null; unit: string; quantity: number; value: string; cost_price: string; reorder_level: string | null; tracks_expiry: boolean }
 export const movementNames: Record<string, string> = {
   opening: 'Opening stock', count: 'Stock count', damage: 'Damaged or lost', sale: 'Sale', return: 'Sales return', purchase: 'Purchase', purchase_return: 'Purchase return', receipt: 'Goods received',
   receipt_cancelled: 'Receipt cancelled', transfer_out: 'Sent to branch', transfer_in: 'Came from branch', transfer_cancelled: 'Transfer cancelled', delivery: 'Sent to customer', delivery_cancelled: 'Delivery cancelled', revaluation: 'Price correction',
 }
-type Movement = { id: number; type: string; quantity: number; balance: number; value: string; note: string | null; number: string | null; user: string | null; created_at: string }
+type Movement = { batches: Batch[]; id: number; type: string; quantity: number; balance: number; value: string; note: string | null; number: string | null; user: string | null; created_at: string }
 function History({ product, branch, onClose }: { product: StockRow; branch: { id: number; name: string }; onClose: () => void }) {
   const { t } = useI18n()
   const [page, setPage] = useState(1)
@@ -90,7 +91,7 @@ function History({ product, branch, onClose }: { product: StockRow; branch: { id
     <Sheet open wide onClose={onClose} title={product.name} description={branch.name}>
       <Table rows={data?.data} loading={isLoading} error={error ? readError(error).message : undefined} columns={[
         { header: 'Date', cell: (m) => when(m.created_at) },
-        { header: 'Movement', cell: (m) => <><p>{t(movementNames[m.type] ?? m.type)}</p><p className="font-mono text-xs text-slate-500">{m.number}</p>{m.note && <p className="text-xs text-slate-500">{m.note}</p>}</> },
+        { header: 'Movement', cell: (m) => <><p>{t(movementNames[m.type] ?? m.type)}</p><p className="font-mono text-xs text-slate-500">{m.number}</p>{m.note && <p className="text-xs text-slate-500">{m.note}</p>}<BatchList batches={m.batches} /></> },
         { header: 'Quantity', cell: (m) => <span dir="ltr" className={m.quantity < 0 ? 'text-red-600' : m.quantity > 0 ? 'text-green-700' : ''}>{m.quantity > 0 ? '+' : ''}{m.quantity}</span> },
         { header: 'Balance', cell: (m) => <span className="font-semibold">{m.balance}</span> },
         { header: 'By', cell: (m) => m.user ?? '–' },
@@ -137,6 +138,8 @@ export function Stock() {
           { name: 'type', label: 'Reason', type: 'select', required: true, options: [{ value: 'opening', label: t('Opening stock (first time)') }, { value: 'count', label: t('Stock count') }, { value: 'damage', label: t('Damaged or lost') }] },
           { name: 'quantity', label: 'Quantity now on the shelf', type: 'number', required: true, hint: editing.unit },
           { name: 'unit_cost', label: 'Cost price', type: 'number', hint: 'Per basic unit, for goods you are adding. Leave empty to keep the current average.', show: (v) => v.type !== 'damage' },
+          { name: 'expiry_date', label: 'Expiry date', type: 'date', half: true, hint: t('Of the goods you are adding'), show: (v) => editing.tracks_expiry && v.type !== 'damage' && Number(v.quantity) > editing.quantity },
+          { name: 'batch_number', label: 'Batch number', half: true, show: (v) => editing.tracks_expiry && v.type !== 'damage' && Number(v.quantity) > editing.quantity },
           { name: 'note', label: 'Note' },
         ]} />}
     </>

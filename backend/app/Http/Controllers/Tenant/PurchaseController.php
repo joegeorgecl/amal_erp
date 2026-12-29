@@ -7,6 +7,7 @@ use App\Models\Tenant\Purchase;
 use App\Models\Tenant\PurchaseReturn;
 use App\Models\Tenant\PurchaseReturnLine;
 use App\Services\Access\AccessControl;
+use App\Services\Inventory\BatchService;
 use App\Services\Purchases\PurchaseService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -63,7 +64,9 @@ class PurchaseController extends DocumentController
             ->when($status === 'overdue', fn ($q) => $q->whereRaw(self::DUE.' > 0')->where('purchases.due_date', '<', $company->today()))
             ->when($period, function ($q) use ($company, $period) {
                 $now = now($company->timezone());
-                $from = match ($period) { 'today' => $now, 'week' => $now->subDays(6), 'month' => $now->startOfMonth() };
+                $from = match ($period) {
+                    'today' => $now, 'week' => $now->subDays(6), 'month' => $now->startOfMonth()
+                };
                 $q->where('purchases.invoice_date', '>=', $from->toDateString());
             })
             ->when($search !== '', fn ($q) => $q->where(fn ($q) => $q->whereLike('number', "%$search%")->orWhereLike('vendor_invoice_number', "%$search%")->orWhereHas('vendor', fn ($v) => $v->whereLike('name', "%$search%"))));
@@ -84,7 +87,7 @@ class PurchaseController extends DocumentController
             'rounding' => 'nullable|numeric|between:-1,1|decimal:0,3', 'note' => 'nullable|string|max:500',
             'lines' => 'required|array|min:1|max:300', 'lines.*.goods_receipt_line_id' => 'required_with:goods_receipt_id|integer|distinct',
             'lines.*.product_unit_id' => 'required_without:goods_receipt_id|integer|distinct', 'lines.*.quantity' => ['required_without:goods_receipt_id', ...self::QUANTITY],
-            'lines.*.unit_price' => ['required', ...self::AMOUNT], 'lines.*.discount' => ['nullable', ...self::AMOUNT],
+            ...BatchService::RULES, 'lines.*.unit_price' => ['required', ...self::AMOUNT], 'lines.*.discount' => ['nullable', ...self::AMOUNT],
             'charges' => 'array|max:20', 'charges.*.name' => 'required|string|max:100', 'charges.*.amount' => ['required', ...self::QUANTITY], 'charges.*.tax_group_id' => 'nullable|integer',
             'payment' => 'nullable|array', 'payment.method' => 'required_with:payment|in:cash,bank', 'payment.amount' => ['required_with:payment', ...self::AMOUNT],
         ]);
@@ -162,11 +165,12 @@ class PurchaseController extends DocumentController
         $returned = PurchaseService::returned($p->id);
         $credited = PurchaseReturnLine::where('purchase_id', $p->id)->groupBy('purchase_line_id')->selectRaw('purchase_line_id, sum(total) AS total')->pluck('total', 'purchase_line_id');
         $user = $request->user();
+        $batches = $p->goods_receipt_id ? BatchService::of('goods_receipt', $p->goods_receipt_id) : BatchService::of('purchase', $p->id);
 
         return [
             ...$p->only('id', 'number', 'vendor_invoice_number', 'invoice_date', 'due_date', 'discount', 'net', 'tax', 'rounding', 'total', 'tax_recoverable', 'note', 'created_at'),
             'vendor' => $p->vendor->only('id', 'name', 'vat_number'), 'branch' => $p->branch->name, 'user' => $p->user->name, 'receipt_number' => $p->receipt?->number,
-            'lines' => $p->lines->map(fn ($l) => [...$l->only('id', 'name', 'name_ar', 'unit_name', 'quantity', 'unit_price', 'discount', 'tax_rate', 'total'), 'returned' => $returned[$l->id] ?? '0', 'credited' => $credited[$l->id] ?? '0']),
+            'lines' => $p->lines->map(fn ($l) => [...$l->only('id', 'name', 'name_ar', 'unit_name', 'quantity', 'unit_price', 'discount', 'tax_rate', 'total'), 'returned' => $returned[$l->id] ?? '0', 'credited' => $credited[$l->id] ?? '0', 'batches' => $batches[$l->product_id] ?? []]),
             'charges' => $p->charges->map->only('id', 'name', 'tax_rate', 'net', 'tax', 'total'),
             'payments' => $p->payments->map->only('id', 'method', 'amount', 'paid_on', 'reference', 'voucher_id'),
             'returns' => $p->returns->map->only('id', 'kind', 'number', 'created_at', 'reason', 'total'),
