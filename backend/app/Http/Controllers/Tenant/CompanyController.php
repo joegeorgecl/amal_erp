@@ -10,6 +10,7 @@ use App\Services\Access\AccessControl;
 use App\Services\Access\Scope;
 use App\Services\Companies\CompanySetup;
 use App\Services\Tenancy\PlanLimits;
+use App\Support\Iban;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -30,7 +31,7 @@ class CompanyController extends Controller
 
         return response()->json(['data' => $query->get()->map(fn (Company $c) => [
             // Branch staff get the name only; full registration details need companies.view.
-            ...($this->access->allows($user, 'companies.view', Scope::company($c)) ? $c->toArray() : $c->only('id', 'name', 'name_ar', 'currency', 'sales_terms', 'is_active')),
+            ...($this->access->allows($user, 'companies.view', Scope::company($c)) ? $c->toArray() : $c->only('id', 'name', 'name_ar', 'currency', 'sales_terms', 'is_active', ...Company::BANK)),
             // What the user may do across this whole company, for showing and hiding buttons.
             'permissions' => array_values(array_filter(AccessControl::allPermissions(), fn ($p) => $this->access->allows($user, $p, Scope::company($c)))),
             'can_manage' => $this->access->allows($user, 'companies.manage', Scope::company($c)),
@@ -84,6 +85,10 @@ class CompanyController extends Controller
 
     private function validated(Request $request): array
     {
+        if (is_string($request->input('bank_iban'))) {
+            $request->merge(['bank_iban' => Iban::clean($request->input('bank_iban')) ?: null]);
+        }
+
         return $request->validate([
             'name' => 'required|string|max:150',
             'name_ar' => 'nullable|string|max:150',
@@ -102,6 +107,11 @@ class CompanyController extends Controller
             'phone' => 'nullable|string|max:30',
             'email' => 'nullable|email|max:150',
             'sales_terms' => 'nullable|string|max:2000',
+            'bank_name' => 'nullable|string|max:100',
+            'bank_account_name' => 'nullable|string|max:150',
+            'bank_account_number' => 'nullable|string|max:40',
+            'bank_iban' => ['nullable', 'string', fn ($attribute, $value, $fail) => Iban::valid($value) ? null : $fail('This IBAN is not correct. Compare it with the one from your bank.')],
+            'bank_swift' => 'nullable|string|max:20|alpha_num:ascii',
             'is_active' => 'boolean',
         ]);
     }

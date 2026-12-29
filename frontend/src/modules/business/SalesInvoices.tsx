@@ -104,7 +104,7 @@ export function InvoiceA4({ sale }: { sale: SaleDetail }) {
         ...(Number(sale.discount) > 0 ? [['Discount', cash(sale.discount)] as [string, string]] : []), ['Before tax', cash(sale.net)], ['Tax', cash(sale.tax)],
         ['Total', `${company.currency} ${cash(sale.total)}`], ...(Number(sale.due) > 0 ? [['Still to pay', cash(sale.due)] as [string, string]] : []),
       ]}
-      note={[sale.note, branch.receipt_footer].filter(Boolean).join('\n')} terms={sale.terms} sign={['Received by', 'Signature']} />
+      note={[sale.note, branch.receipt_footer].filter(Boolean).join('\n')} terms={sale.terms} bank={company} sign={['Received by', 'Signature']} />
   )
 }
 

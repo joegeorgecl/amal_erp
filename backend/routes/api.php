@@ -13,6 +13,7 @@ use App\Http\Controllers\Tenant\EmployeeController;
 use App\Http\Controllers\Tenant\ExpenseController;
 use App\Http\Controllers\Tenant\JournalController;
 use App\Http\Controllers\Tenant\Masters;
+use App\Http\Controllers\Tenant\PeriodController;
 use App\Http\Controllers\Tenant\PosController;
 use App\Http\Controllers\Tenant\PurchaseController;
 use App\Http\Controllers\Tenant\PurchaseOrderController;
@@ -204,6 +205,10 @@ Route::middleware(ResolveTenant::class)->group(function () {
             Route::get('journal/options', [JournalController::class, 'options']);
             Route::get('journal/{id}', [JournalController::class, 'show'])->whereNumber('id');
             Route::post('journal/{id}/reverse', [JournalController::class, 'reverse'])->whereNumber('id');
+            Route::get('periods', [PeriodController::class, 'index']);
+            Route::get('periods/check', [PeriodController::class, 'check']);
+            Route::post('periods/close', [PeriodController::class, 'close']);
+            Route::post('periods/reopen', [PeriodController::class, 'reopen']);
             Route::get('cash-accounts', [JournalController::class, 'cashAccounts']);
             Route::get('reports/parties', [ReportController::class, 'parties']);
             foreach (['profit-loss' => 'profitLoss', 'balance-sheet' => 'balanceSheet', 'trial-balance' => 'trialBalance', 'ledger' => 'ledger', 'open-invoices' => 'openInvoices', 'vat' => 'vat', 'day-book' => 'dayBook',

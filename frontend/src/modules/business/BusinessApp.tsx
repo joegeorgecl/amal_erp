@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeftRight, BadgePercent, BellRing, CalendarDays, Coins, Gauge, History, ShoppingCart, TriangleAlert, Banknote, BarChart3, CircleDollarSign, HandCoins, Landmark, NotebookPen, Percent, PieChart, Receipt as ReceiptIcon, TrendingUp, UserRoundMinus, UserRoundPlus, Wallet, BookOpen, Box, Building, Calculator, ClipboardList, Clock, Barcode, Contact, Database, FileMinus, FileQuestion, Hash, LayoutDashboard, MonitorSmartphone, Package, PackageCheck, PackageX, FileText, ReceiptText, Ruler, Scale, ScrollText, Settings, ShieldCheck, ShoppingBag, SlidersHorizontal, Store, Tag, Tags, Truck, Undo2, Users, Shirt } from 'lucide-react'
+import { ArrowLeftRight, BadgePercent, BellRing, CalendarDays, Coins, Gauge, History, ShoppingCart, TriangleAlert, Banknote, BarChart3, CircleDollarSign, HandCoins, Landmark, NotebookPen, Percent, PieChart, Receipt as ReceiptIcon, TrendingUp, UserRoundMinus, UserRoundPlus, Wallet, BookOpen, Box, Building, Calculator, ClipboardList, Clock, Barcode, Contact, Database, FileMinus, FileQuestion, Hash, LayoutDashboard, MonitorSmartphone, Package, PackageCheck, PackageX, FileText, ReceiptText, Ruler, Scale, ScrollText, Settings, ShieldCheck, ShoppingBag, SlidersHorizontal, Store, Tag, Tags, Truck, Undo2, Users, Shirt, LockKeyhole } from 'lucide-react'
 import { useState, type ReactElement } from 'react'
 import { Navigate, Route, Routes } from 'react-router'
 import { Shell, type NavItem } from '../../components/Shell'
@@ -9,6 +9,7 @@ import { money } from '../../lib/countries'
 import { useI18n } from '../../lib/i18n'
 import type { Company, Me, Paginated } from '../../lib/types'
 import { Accounts } from './Accounts'
+import { MonthClosing } from './MonthClosing'
 import { AuditLog } from './AuditLog'
 import { Branches } from './Branches'
 import { Companies, CompanyProfile } from './Companies'
@@ -157,6 +158,7 @@ function Workspace({ name, companies }: { name: string; companies: Company[] }) 
       { to: '/vouchers', label: 'Other Receipts & Payments', icon: Wallet, show: can('accounting.journal.post') || can('accounting.view'), element: <Vouchers kind="account" key="account" />, create: can('accounting.journal.post') && <NewVoucher kind="account" key="account" />, detail: <VoucherPage /> },
       { to: '/journal', label: 'Journal Entries', icon: NotebookPen, show: here('accounting.view'), element: <Journal />, create: here('accounting.journal.post') && <NewJournalEntry />, detail: <JournalPage /> },
       { to: '/accounts', label: 'Chart of Accounts', icon: BookOpen, show: here('accounting.view'), element: <Accounts /> },
+      { to: '/month-closing', label: 'Month Closing', icon: LockKeyhole, show: here('accounting.view'), element: <MonthClosing /> },
     ] },
     { label: 'Reports', icon: BarChart3, pages: [
       { to: '/reports/sales', label: 'Sales Report', icon: TrendingUp, show: reports, element: <SalesReport /> },

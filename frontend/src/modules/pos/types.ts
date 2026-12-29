@@ -1,3 +1,5 @@
+/** Only on invoices, not on receipts of the till. */
+export type BankDetails = { bank_name?: string | null; bank_account_name?: string | null; bank_account_number?: string | null; bank_iban?: string | null; bank_swift?: string | null }
 export type PosUnit = { id: number; name: string; name_ar: string | null; factor: number; decimals: boolean; price: string; wholesale_price: string | null; barcode: string | null }
 export type PosProduct = { id: number; sku: string; name: string; name_ar: string | null; category_id: number; family_id: number | null; variant: string[] | null; includes_tax: boolean; tax_rate: string; stock: number | null; units: PosUnit[] }
 export type PosCustomer = { id: number; name: string; name_ar: string | null; price_level: string; credit_limit: string | null; code?: string; mobile?: string | null }
@@ -33,7 +35,7 @@ export type SaleDetail = {
   is_invoice: boolean
   document_number: string | null
   delivery_number: string | null
-  company: { name: string; name_ar: string | null; vat_number: string | null; registration_number: string | null; currency: string; country_code: string }
+  company: { name: string; name_ar: string | null; vat_number: string | null; registration_number: string | null; currency: string; country_code: string } & BankDetails
   branch: { name: string; name_ar: string | null; address: string | null; city: string | null; phone: string | null; receipt_header: string | null; receipt_footer: string | null; receipt_width: number }
   cashier: string
   salesperson: string

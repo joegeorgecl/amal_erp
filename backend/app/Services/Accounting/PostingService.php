@@ -41,6 +41,7 @@ class PostingService
                 return $existing->load('lines');
             }
 
+            $this->assertOpen($company, $date);
             $rows = $this->prepare($company, $lines, allowInactive: $reversalOf !== null);
             $user = request()->user();
             $entry = JournalEntry::create([
@@ -72,6 +73,16 @@ class PostingService
         ])->all();
 
         return $this->post(Company::findOrFail($entry->company_id), $date, "Reversal of $entry->number: $reason", 'reversal', $entry->id, $lines, $entry->branch_id, $entry->id);
+    }
+
+    /** Reads the row again with a lock, so a month cannot be closed while an entry for it is being written. */
+    private function assertOpen(Company $company, string $date): void
+    {
+        $until = DB::table('companies')->where('id', $company->id)->sharedLock()->value('closed_until');
+        if ($until !== null && $date <= $until) {
+            $show = fn (string $day) => implode('/', array_reverse(explode('-', $day)));
+            throw new ApiException('month_closed', 'The books are closed up to '.$show($until).', and this belongs to '.$show($date).'. Use a later date, or ask the owner to open the month again under Accounting > Month Closing.');
+        }
     }
 
     private function prepare(Company $company, array $lines, bool $allowInactive): array

@@ -1,20 +1,24 @@
 import type { ReactNode } from 'react'
 import { ar } from '../../lib/i18n'
+import type { BankDetails } from '../pos/types'
 import { useCompany } from './data'
 
 export type PrintColumn<T> = { header: string; cell: (row: T, index: number) => ReactNode; number?: boolean }
 type Letterhead = { name: string; name_ar: string | null; vat_number?: string | null; registration_number?: string | null; country_code?: string }
 
 /** An A4 page with the company's heading. Labels are in English and Arabic, whatever language the screen uses. */
-export function PrintSheet<T extends { id: number }>({ title, number, company, address, party, facts, columns, rows, totals = [], note, terms, sign }: {
+export function PrintSheet<T extends { id: number }>({ title, number, company, address, party, facts, columns, rows, totals = [], note, terms, bank, sign }: {
   title: string; number: string; company?: Letterhead; address?: (string | null | undefined)[]
   party?: { label: string; name: string; lines?: (string | null | undefined)[] }
-  facts: [string, ReactNode][]; columns: PrintColumn<T>[]; rows: T[]; totals?: [string, ReactNode][]; note?: string | null; terms?: string | null; sign?: string[]
+  facts: [string, ReactNode][]; columns: PrintColumn<T>[]; rows: T[]; totals?: [string, ReactNode][]; note?: string | null; terms?: string | null; bank?: BankDetails; sign?: string[]
 }) {
   const here = useCompany().company
   const head = company ?? here
   const arabic = head.country_code !== 'IN'
   const both = (text: string) => <>{text}{arabic && ar[text] && <> <bdi className="font-normal">{ar[text]}</bdi></>}</>
+  const pay = bank && (bank.bank_iban || bank.bank_account_number) ? ([
+    ['Bank name', bank.bank_name], ['Account holder', bank.bank_account_name || head.name], ['Account number', bank.bank_account_number], ['IBAN', bank.bank_iban?.replace(/(.{4})(?=.)/g, '$1 ')], ['SWIFT or IFSC code', bank.bank_swift],
+  ] as [string, string | null | undefined][]).filter(([, v]) => v) : []
   const side = address ?? [here.address, here.city, here.phone]
   return (
     <div dir="ltr" className="print-a4 bg-white text-[12px] leading-normal text-black">
@@ -55,6 +59,7 @@ export function PrintSheet<T extends { id: number }>({ title, number, company, a
       )}
       {note && <p className="mt-6 whitespace-pre-line"><b>{both('Note')}:</b> {note}</p>}
       {terms && <div className="mt-6 break-inside-avoid"><p className="font-bold">{both('Terms and conditions')}</p><p dir="auto" className="whitespace-pre-line">{terms}</p></div>}
+      {pay.length > 0 && <div className="mt-6 break-inside-avoid"><p className="font-bold">{both('Bank details')}</p><table><tbody>{pay.map(([k, v]) => <tr key={k}><td className="pe-4 text-slate-600">{both(k)}</td><td className="font-semibold">{v}</td></tr>)}</tbody></table></div>}
       {sign && <div className="mt-16 flex justify-between gap-10 break-inside-avoid">{sign.map((s) => <p key={s} className="flex-1 border-t border-black pt-1 text-center">{both(s)}</p>)}</div>}
     </div>
   )

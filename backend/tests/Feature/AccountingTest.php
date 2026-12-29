@@ -244,6 +244,54 @@ class AccountingTest extends TestCase
         $this->assertBooksAgree();
     }
 
+    public function test_a_closed_month_cannot_be_changed(): void
+    {
+        $day = now('Asia/Riyadh')->startOfMonth()->subMonths(2)->addDays(9);
+        $old = $day->toDateString();
+        $month = $day->format('Y-m');
+        $next = $day->copy()->startOfMonth()->addMonth();
+        $periods = fn (string $what, array $data, ?string $token = null) => $this->send('POST', "periods/$what", ['company_id' => $this->company, ...$data], $token);
+        $on = fn (string $date) => ['expense_date' => $date];
+        $e = $this->expense([['Rent', '10']], '10', $on($old))->assertCreated()->json();
+        $this->send('GET', "periods?company_id=$this->company")->assertOk()->assertJsonPath('closed_until', null)->assertJsonCount(2, 'months')->assertJsonPath('months.1', ['month' => $month, 'entries' => 1, 'closed' => false]);
+
+        $periods('close', ['month' => now('Asia/Riyadh')->format('Y-m')])->assertStatus(422)->assertJsonPath('code', 'month_not_finished');
+        $periods('close', ['month' => $month], $this->staff('Branch Manager'))->assertForbidden();
+        $accountant = $this->staff('Accountant', true);
+        $periods('close', ['month' => $month], $accountant)->assertOk()->assertJsonPath('closed_until', $next->copy()->subDay()->toDateString())->assertJsonPath('months.1.closed', true)->assertJsonPath('months.0.closed', false)->assertJsonPath('can_reopen', false);
+
+        $this->expense([['Rent', '10']], '10', $on($old))->assertStatus(422)->assertJsonPath('code', 'month_closed');
+        $this->expense([['Rent', '10']], '10', $on($next->copy()->subDay()->toDateString()))->assertStatus(422);
+        $this->expense([['Rent', '10']], '10', $on($next->toDateString()))->assertCreated();
+        $this->voucher('customer', 'receipt', $this->customer, '5', [], ['voucher_date' => $old])->assertStatus(422)->assertJsonPath('code', 'month_closed');
+        $this->send('PUT', "customers/$this->customer/opening-balance", ['amount' => '5', 'advance' => false, 'date' => $old])->assertStatus(422);
+        $this->send('POST', 'purchases', ['uuid' => (string) Str::uuid(), 'branch_id' => $this->branch, 'vendor_id' => $this->vendor, 'with_tax' => true, 'prices_include_tax' => false, 'expected_total' => '5.75',
+            'vendor_invoice_number' => 'OLD', 'invoice_date' => $old, 'lines' => [['product_unit_id' => $this->unit, 'quantity' => '1', 'unit_price' => '5', 'discount' => '0']]])->assertStatus(422)->assertJsonPath('code', 'month_closed');
+        // An old record can still be cancelled: the correction belongs to today, and the closed month keeps its figures.
+        $this->send('POST', "expenses/{$e['id']}/cancel", ['reason' => 'Wrong'])->assertOk();
+        $this->assertSame(1, $this->t->run(fn () => DB::table('journal_entries')->where('entry_date', '<', $next->toDateString())->count()));
+
+        $periods('reopen', ['month' => $month, 'reason' => 'Forgot a bill'], $accountant)->assertForbidden();
+        $periods('reopen', ['month' => $month])->assertStatus(422);
+        $periods('reopen', ['month' => $month, 'reason' => 'Forgot a bill'])->assertOk()->assertJsonPath('closed_until', null);
+        $this->expense([['Rent', '10']], '10', $on($old))->assertCreated();
+        $this->assertSame(['month_closed', 'month_reopened'], $this->t->run(fn () => DB::table('audit_logs')->whereLike('action', 'month_%')->orderBy('id')->pluck('action')->all()));
+        $this->send('GET', "periods/check?company_id=$this->company&month=$month")->assertOk();
+        $this->assertBooksAgree();
+    }
+
+    public function test_bank_details_are_checked_and_printed_on_invoices(): void
+    {
+        $company = $this->send('GET', 'companies')->json('data.0');
+        $save = fn (array $more) => $this->send('PUT', "companies/$this->company", [...$company, ...$more]);
+        $save(['bank_iban' => 'SA03 8000 0000 6080 1016 7518'])->assertStatus(422)->assertJsonValidationErrors('bank_iban');
+        $save(['bank_iban' => 'SA0380000000608010167'])->assertStatus(422);
+        $save(['bank_name' => 'Test Bank', 'bank_iban' => 'sa03 8000 0000 6080 1016 7519'])->assertOk()->assertJsonPath('bank_iban', 'SA0380000000608010167519');
+        $this->buy('10', '57.50');
+        $this->send('GET', 'sales/'.$this->invoice('1', '11.50'))->assertOk()->assertJsonPath('company.bank_iban', 'SA0380000000608010167519')->assertJsonPath('company.bank_name', 'Test Bank');
+        $this->assertNotContains('closed_until', array_keys($this->send('GET', 'companies', [], $this->staff('Cashier'))->json('data.0')));
+    }
+
     public function test_journal_entries_by_hand(): void
     {
         $post = fn (array $lines, array $more = []) => $this->send('POST', 'journal', ['uuid' => (string) Str::uuid(), 'company_id' => $this->company, 'entry_date' => $this->today, 'description' => 'Opening',

@@ -29,6 +29,11 @@ export type Company = {
   phone?: string | null
   email?: string | null
   sales_terms?: string | null
+  bank_name?: string | null
+  bank_account_name?: string | null
+  bank_account_number?: string | null
+  bank_iban?: string | null
+  bank_swift?: string | null
   branches_count?: number
 }
 

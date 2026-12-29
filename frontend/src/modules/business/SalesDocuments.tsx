@@ -136,7 +136,7 @@ function DocumentPrint({ document: d }: { document: Document }) {
         { header: 'Tax', cell: (l) => <>{cash(l.tax)} <span className="text-slate-600">({Number(l.tax_rate)}%)</span></>, number: true },
         { header: 'Total', cell: (l) => cash(l.total), number: true },
       ]}
-      totals={[...(Number(d.discount) > 0 ? [['Discount', cash(d.discount)] as [string, string]] : []), ['Before tax', cash(d.net)], ['Tax', cash(d.tax)], ['Total', `${company.currency} ${cash(d.total)}`]]} note={d.note} terms={d.terms} sign={['Approved by', 'Signature']} />
+      totals={[...(Number(d.discount) > 0 ? [['Discount', cash(d.discount)] as [string, string]] : []), ['Before tax', cash(d.net)], ['Tax', cash(d.tax)], ['Total', `${company.currency} ${cash(d.total)}`]]} note={d.note} terms={d.terms} bank={company} sign={['Approved by', 'Signature']} />
   )
 }
 

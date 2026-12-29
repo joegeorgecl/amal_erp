@@ -65,7 +65,9 @@ class SaleController extends Controller
             ->when($status === 'overdue', fn ($q) => $q->whereRaw(self::DUE.' > 0')->where('sales.due_date', '<', $company->today()))
             ->when($period, function ($q) use ($company, $period) {
                 $now = now($company->timezone());
-                $from = match ($period) { 'today' => $now->startOfDay(), 'week' => $now->subDays(6)->startOfDay(), 'month' => $now->startOfMonth() };
+                $from = match ($period) {
+                    'today' => $now->startOfDay(), 'week' => $now->subDays(6)->startOfDay(), 'month' => $now->startOfMonth()
+                };
                 $q->where('sales.sold_at', '>=', $from->utc());
             })
             ->when($search !== '', fn ($q) => $q->where(fn ($q) => $q->whereLike('number', "%$search%")->orWhereLike('reference', "%$search%")->orWhereHas('customer', fn ($c) => $c->whereLike('name', "%$search%")->orWhereLike('mobile', "%$search%"))));
@@ -212,7 +214,7 @@ class SaleController extends Controller
 
         return [
             ...$sale->only('id', 'number', 'sold_at', 'discount', 'net', 'tax', 'total', 'tendered', 'change', 'due_date', 'reference', 'note', 'terms'), 'is_invoice' => $sale->shift_id === null, 'document_number' => $sale->document?->number, 'delivery_number' => $sale->delivery?->number, 'due' => $due,
-            'company' => $sale->branch->company->only('name', 'name_ar', 'vat_number', 'registration_number', 'currency', 'country_code'),
+            'company' => $sale->branch->company->only('name', 'name_ar', 'vat_number', 'registration_number', 'currency', 'country_code', ...($sale->shift_id === null ? Company::BANK : [])),
             'branch' => $sale->branch->only('name', 'name_ar', 'address', 'city', 'phone', 'receipt_header', 'receipt_footer', 'receipt_width'),
             'cashier' => $sale->user->name, 'salesperson' => ($sale->salesperson ?? $sale->user)->name,
             'customer' => $sale->customer->only('name', 'name_ar', 'vat_number', 'type', 'is_walk_in', 'mobile', 'building_number', 'street', 'district', 'city', 'postal_code'),

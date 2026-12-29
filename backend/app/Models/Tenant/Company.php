@@ -11,9 +11,13 @@ class Company extends Model
     protected $fillable = [
         'name', 'name_ar', 'registration_number', 'vat_number', 'country_code', 'currency',
         'financial_year_start_month', 'address', 'city', 'phone', 'email', 'sales_terms', 'is_active',
+        ...self::BANK,
     ];
 
-    protected $casts = ['is_active' => 'boolean'];
+    /** Shown on invoices, so customers know where to pay. */
+    public const BANK = ['bank_name', 'bank_account_name', 'bank_account_number', 'bank_iban', 'bank_swift'];
+
+    protected $casts = ['is_active' => 'boolean', 'closed_until' => 'date:Y-m-d'];
 
     protected $attributes = ['is_active' => true, 'country_code' => 'SA', 'currency' => 'SAR', 'financial_year_start_month' => 1];
 

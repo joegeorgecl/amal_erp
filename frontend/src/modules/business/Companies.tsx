@@ -22,6 +22,11 @@ const fields: FieldDef[] = [
   { name: 'phone', label: 'Phone', half: true },
   { name: 'email', label: 'Email', type: 'email' },
   { name: 'sales_terms', label: 'Terms and conditions', type: 'textarea', hint: 'Filled in on every new invoice, quotation and order. You can still change it there.' },
+  { name: 'bank_name', label: 'Bank name', half: true, hint: 'Bank details are printed on invoices, quotations and orders' },
+  { name: 'bank_account_name', label: 'Account holder', half: true, hint: 'Leave empty if it is the company name' },
+  { name: 'bank_iban', label: 'IBAN', upper: true },
+  { name: 'bank_account_number', label: 'Account number', half: true },
+  { name: 'bank_swift', label: 'SWIFT or IFSC code', half: true, upper: true },
 ]
 
 /** What customers on a one-company plan see instead of a list. */
@@ -35,6 +40,7 @@ export function CompanyProfile() {
     ['Country', countries.find((c) => c.value === company.country_code)?.label], ['Currency', company.currency],
     ['Financial year starts', months[(company.financial_year_start_month ?? 1) - 1].label],
     ['Address', [company.address, company.city].filter(Boolean).join(', ')], ['Phone', company.phone], ['Email', company.email], ['Terms and conditions', company.sales_terms],
+    ['Bank name', company.bank_name], ['Account holder', company.bank_account_name], ['IBAN', company.bank_iban], ['Account number', company.bank_account_number], ['SWIFT or IFSC code', company.bank_swift],
   ]
   return (
     <>
