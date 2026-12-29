@@ -18,6 +18,9 @@ abstract class TestCase extends BaseTestCase
 {
     protected const PASSWORD = 'Test-password-1';
 
+    /** Shop IDs by the short names that the tests use. */
+    protected array $shops = [];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -57,10 +60,11 @@ abstract class TestCase extends BaseTestCase
     {
         $provisioner = app(TenantProvisioner::class);
         $tenant = $provisioner->register([
-            'name' => ucfirst($slug), 'company_name' => ucfirst($slug).' Trading', 'slug' => $slug,
+            'name' => ucfirst($slug), 'company_name' => ucfirst($slug).' Trading',
             'contact_name' => 'Owner', 'contact_email' => "owner@$slug.test",
             'plan_id' => $this->plan($plan)->id, 'billing_cycle' => 'monthly',
         ]);
+        $this->shops[$slug] = $tenant->shop_id;
         $this->assertNotNull($provisioner->provision($tenant));
         $tenant->run(fn () => User::where('is_owner', true)->first()->update(['password' => self::PASSWORD]));
 
@@ -74,18 +78,21 @@ abstract class TestCase extends BaseTestCase
         return $admin->createToken('test')->plainTextToken;
     }
 
-    /** Calls the API the way a browser would: by domain, with a token and nothing remembered between calls. */
-    protected function api(string $host, string $method, string $path, array $data = [], ?string $token = null): TestResponse
+    /** Calls the API the way the app does: with the Shop ID (none for Super Admin), a token and nothing remembered between calls. */
+    protected function api(?string $shop, string $method, string $path, array $data = [], ?string $token = null): TestResponse
     {
         $this->app['auth']->forgetGuards();
         $this->flushHeaders();
 
-        return $this->json($method, "http://$host/api/v1/$path", $data, $token ? ['Authorization' => "Bearer $token"] : []);
+        return $this->json($method, "/api/v1/$path", $data, [
+            ...($shop !== null ? ['X-Shop-Id' => (string) ($this->shops[$shop] ?? $shop)] : []),
+            ...($token ? ['Authorization' => "Bearer $token"] : []),
+        ]);
     }
 
     protected function login(string $slug, string $login): string
     {
-        return $this->api("$slug.localhost", 'POST', 'login', ['login' => $login, 'password' => self::PASSWORD])->assertOk()->json('token');
+        return $this->api($slug, 'POST', 'login', ['login' => $login, 'password' => self::PASSWORD])->assertOk()->json('token');
     }
 
     protected function ownerToken(string $slug): string

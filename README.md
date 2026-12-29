@@ -6,8 +6,8 @@ Multi-tenant POS and ERP: Laravel 12 API (`backend`), React + TypeScript app (`f
 
 Double-click `start.cmd`, then open:
 
-- Super Admin: http://admin.localhost:5173 (sign-in details: `DEV_ADMIN_*` in `backend/.env`)
-- A customer: `http://<web address name>.localhost:5173`
+- Super Admin: http://localhost:5173/admin (sign-in details: `DEV_ADMIN_*` in `backend/.env`)
+- Shops: http://localhost:5173, with the Shop ID that Super Admin shows, a username and a password
 
 `stop.cmd` stops the database. Requires PHP 8.2+, Composer and Node. PostgreSQL runs from `tools/postgres`; data is in `pgdata`.
 
@@ -23,14 +23,15 @@ They create and drop real tenant databases (`pos_test_tenant_*`, side by side `p
 
 ## How access works
 
-- The **domain** decides the tenant. `ResolveTenant` runs before sign-in, and each tenant's users and tokens are in its own database.
+- All shops use one address. The **Shop ID** (`tenants.shop_id`, sent as `X-Shop-Id`) decides the tenant. `ResolveTenant` runs before sign-in, and each tenant's users and tokens are in its own database, so a token is worth nothing with another Shop ID.
+- Super Admin is the same app under `/admin`, with its own token.
 - A role is a set of permissions (`config/permissions.php`). It is granted for the whole business, one company, or one branch.
 - `App\Services\Access\AccessControl` makes every access decision. Nobody can grant permissions they lack, or manage an account with more access than theirs.
 - After a migration is added to `database/migrations/tenant`, run `php artisan tenants:migrate`.
 
 ## Production notes
 
-Create the first admin with `php artisan platform:create-admin EMAIL NAME`. Set `APP_ENV=production`, `APP_DEBUG=false`, `PLATFORM_BASE_DOMAIN`, `CENTRAL_DOMAINS`, `FRONTEND_SCHEME=https` and an empty `FRONTEND_PORT`. Use a database user other than `postgres` (it needs CREATEDB).
+Create the first admin with `php artisan platform:create-admin EMAIL NAME`. Set `APP_ENV=production`, `APP_DEBUG=false` and `APP_URL`. Use a database user other than `postgres` (it needs CREATEDB).
 
 ## Step 2: master data and accounting
 

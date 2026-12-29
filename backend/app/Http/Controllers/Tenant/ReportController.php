@@ -7,10 +7,13 @@ use App\Models\Tenant\Account;
 use App\Models\Tenant\Branch;
 use App\Models\Tenant\Company;
 use App\Models\Tenant\Customer;
+use App\Models\Tenant\Product;
 use App\Models\Tenant\Vendor;
 use App\Services\Access\AccessControl;
 use App\Services\Access\Scope;
+use App\Services\Accounting\MoneyAccounts;
 use App\Services\Accounting\Reports;
+use App\Services\Accounting\TradeReports;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -62,23 +65,88 @@ class ReportController extends Controller
 
     public function sales(Request $request): JsonResponse
     {
-        $d = $request->validate([...self::PERIOD, 'by' => ['required', Rule::in(Reports::SALES_BY)]]);
+        $d = $request->validate([...self::PERIOD, 'by' => ['required', Rule::in(TradeReports::SALES_BY)]]);
 
-        return response()->json($this->reports($request)->sales($d['from'], $d['to'], $d['by']));
+        return response()->json($this->trade($request)->sales($d['from'], $d['to'], $d['by']));
     }
 
-    /** Names to choose from for a ledger or statement. */
+    public function bills(Request $request): JsonResponse
+    {
+        $d = $request->validate([...self::PERIOD, 'order' => 'nullable|in:newest,lowest']);
+
+        return response()->json($this->trade($request)->bills($d['from'], $d['to'], ($d['order'] ?? '') === 'lowest'));
+    }
+
+    public function purchases(Request $request): JsonResponse
+    {
+        $d = $request->validate([...self::PERIOD, 'by' => ['required', Rule::in(TradeReports::PURCHASES_BY)]]);
+
+        return response()->json($this->trade($request)->purchases($d['from'], $d['to'], $d['by']));
+    }
+
+    public function stockMovement(Request $request): JsonResponse
+    {
+        $d = $request->validate([...self::PERIOD, 'product_id' => 'nullable|integer']);
+        $reports = $this->trade($request);
+
+        return response()->json(isset($d['product_id']) ? $reports->history((int) $d['product_id'], $d['from'], $d['to']) : $reports->movement($d['from'], $d['to']));
+    }
+
+    public function reorder(Request $request): JsonResponse
+    {
+        return response()->json($this->trade($request)->reorder());
+    }
+
+    public function speed(Request $request): JsonResponse
+    {
+        $d = $request->validate([...self::PERIOD, 'show' => 'required|in:fast,slow']);
+
+        return response()->json($this->trade($request)->speed($d['from'], $d['to'], $d['show'] === 'slow'));
+    }
+
+    public function adjustments(Request $request): JsonResponse
+    {
+        $d = $request->validate([...self::PERIOD, 'type' => ['nullable', Rule::in(TradeReports::ADJUSTMENTS)]]);
+
+        return response()->json($this->trade($request)->adjustments($d['from'], $d['to'], $d['type'] ?? null));
+    }
+
+    public function dayBook(Request $request): JsonResponse
+    {
+        $d = $request->validate(self::PERIOD);
+
+        return response()->json($this->reports($request)->dayBook($d['from'], $d['to']));
+    }
+
+    /** Names to choose from for a statement, cash book or stock history. */
     public function parties(Request $request): JsonResponse
     {
         $this->reports($request);
         $company = $request->integer('company_id');
-        $kind = $request->validate(['kind' => 'required|in:account,customer,vendor'])['kind'];
+        $kind = $request->validate(['kind' => 'required|in:account,customer,vendor,cash,product'])['kind'];
+        if ($kind === 'cash') {
+            return response()->json(['data' => MoneyAccounts::all($company)->map->only('id', 'code', 'name', 'name_ar')]);
+        }
+        if ($kind === 'product') {
+            return response()->json(['data' => Product::where(['company_id' => $company, 'type' => 'stock'])->orderBy('name')->get(['id', 'sku as code', 'name', 'name_ar'])]);
+        }
         $query = ['account' => Account::where('is_group', false)->orderBy('code'), 'customer' => Customer::where('is_walk_in', false)->orderBy('name'), 'vendor' => Vendor::orderBy('name')][$kind];
 
         return response()->json(['data' => $query->where('company_id', $company)->get(['id', 'code', 'name', 'name_ar', ...($kind === 'account' ? ['type'] : [])])]);
     }
 
     private function reports(Request $request): Reports
+    {
+        return new Reports(...$this->scope($request));
+    }
+
+    private function trade(Request $request): TradeReports
+    {
+        return new TradeReports(...$this->scope($request));
+    }
+
+    /** @return array{Company, ?int} the company and, for the report of one branch, its id */
+    private function scope(Request $request): array
     {
         $d = $request->validate(['company_id' => 'required|integer', 'branch_id' => 'nullable|integer']);
         $user = $request->user();
@@ -88,6 +156,6 @@ class ReportController extends Controller
             $this->access->deny();
         }
 
-        return new Reports(Company::findOrFail($d['company_id']), $branch?->id);
+        return [Company::findOrFail($d['company_id']), $branch?->id];
     }
 }

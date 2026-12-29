@@ -3,29 +3,20 @@
 You need:
 
 - A new VPS with **Ubuntu 24.04**, 2 CPU cores, 4 GB memory and 40 GB disk or more. Nothing else should run on it.
-- A domain. Every shop gets its own address on it, such as `demo.yourdomain.com`. An IP address alone is not enough.
+- A domain. All shops use the same address and sign in with their Shop ID. You can use a part of a domain you already have, such as `pos.yourdomain.com`.
 
-Replace `yourdomain.com` below with your own domain.
+Replace `pos.yourdomain.com` below with your own address.
 
 ## 1. Point the domain to the server
 
-Where you bought the domain, add two DNS records of type **A**, both with the IP address of the server:
-
-| Name | Value |
-|---|---|
-| `@` | the server's IP address |
-| `*` | the server's IP address |
-
-The `*` record covers every shop you add later. If you use Cloudflare, choose "DNS only" (grey cloud). Changes can take up to a few hours. If the provider has a firewall, open ports 22, 80 and 443 only.
-
-If a website already uses `yourdomain.com`, leave its `@` record as it is and add only `*` and `admin`.
+Where you bought the domain, add one DNS record of type **A**: name `pos`, value the IP address of the server. If you use Cloudflare, choose "DNS only" (grey cloud). Changes can take up to a few hours. If the provider has a firewall, open ports 22, 80 and 443 only.
 
 ## 2. Install
 
 Sign in to the server (`ssh root@the-ip-address`), then:
 
     git clone https://github.com/joegeorgecl/amal_erp.git /var/www/pos-erp
-    bash /var/www/pos-erp/deploy/install.sh yourdomain.com
+    bash /var/www/pos-erp/deploy/install.sh pos.yourdomain.com
 
 It installs PostgreSQL 17, PHP 8.4, Node and the Caddy web server, makes its own database password and starts everything. If it stops with an error, correct that and run the second command again.
 
@@ -34,7 +25,7 @@ It installs PostgreSQL 17, PHP 8.4, Node and the Caddy web server, makes its own
     cd /var/www/pos-erp/backend
     sudo -u www-data php8.4 artisan platform:create-admin you@example.com "Your name"
 
-It asks for a password. Use a new, long one. Then open `https://admin.yourdomain.com`, add your plans and your first shop. The first visit to a new address takes some seconds, because its certificate is made at that moment.
+It asks for a password. Use a new, long one. Then open `https://pos.yourdomain.com/admin`, add your plans and your first shop. Each shop gets a Shop ID, starting at 1001. Send the owner the link you see: it lets them set a password, and shows the Shop ID and username. After that, shops sign in at `https://pos.yourdomain.com`.
 
 ## Later changes
 

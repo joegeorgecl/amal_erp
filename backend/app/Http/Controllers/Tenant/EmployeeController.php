@@ -61,7 +61,7 @@ class EmployeeController extends Controller
             return [$user, $user->issueActivationToken()];
         });
 
-        return response()->json(['employee' => $this->present($this->reload($user), $actor), 'activation_url' => tenant()->frontendUrl("/activate#$token")], 201);
+        return response()->json(['employee' => $this->present($this->reload($user), $actor), 'activation_url' => tenant()->activationPath($token)], 201);
     }
 
     public function update(Request $request, int $id): JsonResponse
@@ -111,7 +111,7 @@ class EmployeeController extends Controller
             return $user->issueActivationToken();
         });
 
-        return response()->json(['activation_url' => tenant()->frontendUrl("/activate#$token")]);
+        return response()->json(['activation_url' => tenant()->activationPath($token)]);
     }
 
     private function manageable(User $actor, int $id): User

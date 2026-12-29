@@ -1,24 +1,5 @@
-{
-	# A certificate is only requested for addresses that belong to a shop or to the Super Admin.
-	on_demand_tls {
-		ask http://127.0.0.1:9180/tls-check
-	}
-}
-
-http://127.0.0.1:9180 {
-	bind 127.0.0.1
-	root * {{APP}}/backend/public
-	php_fastcgi unix//run/php/pos-erp.sock
-}
-
-http:// {
-	redir https://{host}{uri} permanent
-}
-
-https:// {
-	tls {
-		on_demand
-	}
+# Caddy gets the https certificate by itself and sends http visitors to https.
+{{DOMAIN}} {
 	encode zstd gzip
 	header {
 		X-Content-Type-Options nosniff

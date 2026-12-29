@@ -2,6 +2,7 @@ export type Paginated<T> = { data: T[]; current_page: number; last_page: number;
 
 export type Me = {
   id: number
+  business: string
   name: string
   username: string
   email: string | null
@@ -98,22 +99,13 @@ export type Plan = {
 
 export type Tenant = {
   id: string
-  tenant_code: string
+  shop_id: number
   name: string
-  slug: string
   status: string
   contact_name: string
   contact_email: string
   contact_phone: string | null
   created_at: string
-  url: string
-  domains: {
-    id: number
-    domain: string
-    is_primary: boolean
-    verification_status: string
-    verification_record: { name: string; value: string } | null
-  }[]
   subscription: { plan_id: number; plan: string; billing_cycle: string; status: string; expires_at: string; usable: boolean } | null
   provisioning_logs?: { operation: string; status: string; error_message: string | null; created_at: string }[]
   usage?: { companies: number; branches: number; users: number } | null

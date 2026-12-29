@@ -8,6 +8,7 @@ use App\Models\Tenant\Product;
 use App\Models\Tenant\StockAdjustment;
 use App\Models\Tenant\StockTransfer;
 use App\Services\Access\AccessControl;
+use App\Services\Accounting\TradeReports;
 use App\Services\Inventory\StockDocumentService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -18,12 +19,6 @@ use Illuminate\Support\Str;
 /** What is on the shelves, its history, corrections, and transfers between branches. */
 class StockController extends DocumentController
 {
-    /** Where the document number of a movement is found. */
-    private const SOURCES = [
-        'sale' => 'sales', 'sale_return' => 'sale_returns', 'purchase' => 'purchases', 'purchase_return' => 'purchase_returns',
-        'goods_receipt' => 'goods_receipts', 'stock_transfer' => 'stock_transfers', 'stock_adjustment' => 'stock_adjustments', 'delivery' => 'deliveries',
-    ];
-
     public function __construct(AccessControl $access, private StockDocumentService $documents)
     {
         parent::__construct($access);
@@ -84,7 +79,7 @@ class StockController extends DocumentController
         $history = InventoryMovement::query()->where(['branch_id' => $branch->id, 'product_id' => $productId])->select('*')->selectRaw('sum(quantity) OVER (ORDER BY id) AS balance');
         $page = InventoryMovement::query()->fromSub($history, 'inventory_movements')->orderByDesc('id')->paginate(20);
         $numbers = $page->getCollection()->whereNotNull('source_id')->groupBy('source_type')->map(
-            fn ($rows, $type) => isset(self::SOURCES[$type]) ? DB::table(self::SOURCES[$type])->whereIn('id', $rows->pluck('source_id'))->pluck('number', 'id') : collect()
+            fn ($rows, $type) => isset(TradeReports::SOURCES[$type]) ? DB::table(TradeReports::SOURCES[$type])->whereIn('id', $rows->pluck('source_id'))->pluck('number', 'id') : collect()
         );
         $users = DB::table('users')->whereIn('id', $page->getCollection()->pluck('created_by')->filter())->pluck('name', 'id');
 

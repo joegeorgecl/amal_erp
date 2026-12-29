@@ -4,6 +4,8 @@
 return [
     'timezones' => ['SA' => 'Asia/Riyadh', 'AE' => 'Asia/Dubai', 'BH' => 'Asia/Bahrain', 'KW' => 'Asia/Kuwait', 'OM' => 'Asia/Muscat', 'QA' => 'Asia/Qatar', 'IN' => 'Asia/Kolkata'],
 
+    'currencies' => ['SA' => 'SAR', 'AE' => 'AED', 'BH' => 'BHD', 'KW' => 'KWD', 'OM' => 'OMR', 'QA' => 'QAR'],
+
     'tax_groups' => [
         'SA' => [
             ['VAT 15%', 'ضريبة القيمة المضافة 15%', 15, 'S', null],

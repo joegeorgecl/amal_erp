@@ -63,7 +63,7 @@ class PurchaseTest extends TestCase
 
     private function send(string $method, string $path, array $data = [], ?string $token = null): TestResponse
     {
-        return $this->api('alpha.localhost', $method, $path, $data, $token ?? $this->owner);
+        return $this->api('alpha', $method, $path, $data, $token ?? $this->owner);
     }
 
     private function ids(string $path): array
@@ -392,7 +392,7 @@ class PurchaseTest extends TestCase
 
         // Another business never sees any of it, and finished records cannot be changed.
         $this->tenant('beta');
-        $this->api('beta.localhost', 'GET', "purchases/$id", [], $this->ownerToken('beta'))->assertForbidden();
+        $this->api('beta', 'GET', "purchases/$id", [], $this->ownerToken('beta'))->assertForbidden();
         $this->t->run(function () {
             $this->expectException(QueryException::class);
             DB::table('purchases')->update(['total' => 0]);

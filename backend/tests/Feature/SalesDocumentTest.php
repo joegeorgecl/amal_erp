@@ -52,7 +52,7 @@ class SalesDocumentTest extends TestCase
 
     private function send(string $method, string $path, array $data = [], ?string $token = null): TestResponse
     {
-        return $this->api('alpha.localhost', $method, $path, $data, $token ?? $this->owner);
+        return $this->api('alpha', $method, $path, $data, $token ?? $this->owner);
     }
 
     private function ids(string $path): array
@@ -271,7 +271,7 @@ class SalesDocumentTest extends TestCase
 
         // Another shop sees nothing of this
         $this->tenant('beta');
-        $this->api('beta.localhost', 'GET', "sales-documents/$order", [], $this->ownerToken('beta'))->assertForbidden();
+        $this->api('beta', 'GET', "sales-documents/$order", [], $this->ownerToken('beta'))->assertForbidden();
     }
 
     public function test_each_branch_can_choose_its_document_numbers(): void

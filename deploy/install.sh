@@ -11,8 +11,8 @@ main() {
   if ss -ltnpH '( sport = :80 or sport = :443 )' | grep -v '"caddy"' | grep -q .; then
     fail 'another web server already uses port 80 or 443. Use a new server, or remove it first.'
   fi
-  if [ -f "$APP/backend/.env" ] && [ "$(setting PLATFORM_BASE_DOMAIN)" != "$domain" ]; then
-    fail "this server is already set up for $(setting PLATFORM_BASE_DOMAIN)."
+  if [ -f "$APP/backend/.env" ] && [ "$(setting APP_URL)" != "https://$domain" ]; then
+    fail "this server is already set up for $(setting APP_URL). To change that, edit APP_URL in $APP/backend/.env first."
   fi
 
   say 'Installing PostgreSQL, PHP, Node and Caddy'
@@ -64,9 +64,9 @@ SQL
   build
 
   say 'Starting the web server and the daily backup'
-  sed "s|{{APP}}|$APP|g" "$APP/deploy/Caddyfile" > /etc/caddy/Caddyfile
+  sed -e "s|{{APP}}|$APP|g" -e "s|{{DOMAIN}}|$domain|g" "$APP/deploy/Caddyfile" > /etc/caddy/Caddyfile
   # Only for trying this script out: certificates that browsers do not trust.
-  [ -z "${LOCAL_CERTS:-}" ] || sed -i '0,/^{$/s//{\n\tlocal_certs/' /etc/caddy/Caddyfile
+  [ -z "${LOCAL_CERTS:-}" ] || sed -i '1i {\n\tlocal_certs\n}\n' /etc/caddy/Caddyfile
   caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
   systemctl enable caddy
   systemctl restart caddy
@@ -75,7 +75,7 @@ SQL
   say 'Finished'
   echo "Now create your Super Admin (it asks for a password):"
   echo "  cd $APP/backend && sudo -u www-data $PHP artisan platform:create-admin you@example.com \"Your name\""
-  echo "Then open https://admin.$domain"
+  echo "Then open https://$domain/admin. Shops sign in at https://$domain"
 }
 main "$@"
 exit

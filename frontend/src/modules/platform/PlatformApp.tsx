@@ -55,11 +55,11 @@ function ActivityPage() {
   )
 }
 
-export function PlatformApp({ name }: { name: string }) {
+export function PlatformApp() {
   const { data: admin } = useQuery({ queryKey: ['me'], queryFn: async () => (await api.get<{ name: string }>('platform/user')).data })
   return (
     <Routes>
-      <Route element={<Shell title={name} userName={admin?.name ?? ''} logoutPath="platform/logout" nav={[
+      <Route element={<Shell title="Super Admin" userName={admin?.name ?? ''} logoutPath="platform/logout" nav={[
         { to: '/', label: 'Dashboard', icon: LayoutDashboard }, { to: '/tenants', label: 'Tenants', icon: Building2 },
         { to: '/plans', label: 'Plans', icon: CreditCard }, { to: '/activity', label: 'Activity', icon: ScrollText },
       ]} />}>

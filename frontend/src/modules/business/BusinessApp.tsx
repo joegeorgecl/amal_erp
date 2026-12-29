@@ -1,10 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeftRight, BadgePercent, Banknote, BarChart3, CircleDollarSign, HandCoins, Landmark, NotebookPen, Percent, PieChart, Receipt as ReceiptIcon, TrendingUp, UserRoundMinus, UserRoundPlus, Wallet, BookOpen, Box, Building, Calculator, ClipboardList, Clock, Barcode, Contact, Database, FileMinus, FileQuestion, Hash, LayoutDashboard, MonitorSmartphone, Package, PackageCheck, PackageX, FileText, ReceiptText, Ruler, Scale, ScrollText, Settings, ShieldCheck, ShoppingBag, SlidersHorizontal, Store, Tag, Tags, Truck, Undo2, Users } from 'lucide-react'
+import { ArrowLeftRight, BadgePercent, BellRing, CalendarDays, Coins, Gauge, History, ShoppingCart, TriangleAlert, Banknote, BarChart3, CircleDollarSign, HandCoins, Landmark, NotebookPen, Percent, PieChart, Receipt as ReceiptIcon, TrendingUp, UserRoundMinus, UserRoundPlus, Wallet, BookOpen, Box, Building, Calculator, ClipboardList, Clock, Barcode, Contact, Database, FileMinus, FileQuestion, Hash, LayoutDashboard, MonitorSmartphone, Package, PackageCheck, PackageX, FileText, ReceiptText, Ruler, Scale, ScrollText, Settings, ShieldCheck, ShoppingBag, SlidersHorizontal, Store, Tag, Tags, Truck, Undo2, Users } from 'lucide-react'
 import { useState, type ReactElement } from 'react'
 import { Navigate, Route, Routes } from 'react-router'
 import { Shell, type NavItem } from '../../components/Shell'
-import { ErrorNote, PageHeader, Select } from '../../components/ui'
-import { api, readError } from '../../lib/api'
+import { Button, ErrorNote, PageHeader, Select } from '../../components/ui'
+import { api, readError, session } from '../../lib/api'
 import { money } from '../../lib/countries'
 import { useI18n } from '../../lib/i18n'
 import type { Company, Me, Paginated } from '../../lib/types'
@@ -31,6 +31,7 @@ import { SalesReturns, Shifts, Stock } from './Sales'
 import { Deliveries, DeliveryPage, SalesDocumentPage, SalesDocuments } from './SalesDocuments'
 import { SalesFormPage } from './SalesForm'
 import { StartFrom } from './StartFrom'
+import { BillProfit, CashBook, DamageReport, DayBook, FastSlow, PurchaseReport, Reorder, StockMovement } from './TradeReports'
 import { ReturnPage, SalePage, SalesList } from './SalesInvoices'
 import { NewVoucher, VoucherPage, Vouchers } from './Vouchers'
 import { PosApp } from '../pos/PosApp'
@@ -76,14 +77,20 @@ function Dashboard() {
   )
 }
 
-export function BusinessApp({ name }: { name: string }) {
+/** Shown instead of the app, for example when the shop is suspended. Signing out lets the computer be used for another shop. */
+function Blocked({ message }: { message: string }) {
+  const { t } = useI18n()
+  return <div className="mx-auto max-w-md space-y-4 p-8"><ErrorNote message={message} /><Button onClick={() => { session.clear(); window.location.assign('/') }}>{t('Sign out')}</Button></div>
+}
+
+export function BusinessApp() {
   const { data: me, error } = useQuery({ queryKey: ['me'], queryFn: async () => (await api.get<Me>('user')).data })
   const { data: companies, error: companyError } = useCompanies()
   const failed = error ?? companyError
-  if (failed) return <div className="p-8"><ErrorNote message={readError(failed).message} /></div>
+  if (failed) return <Blocked message={readError(failed).message} />
   if (!me || !companies) return null
-  if (!companies.length) return <div className="p-8"><ErrorNote message="Your account has no access to any company. Ask your administrator." /></div>
-  return <MeContext value={me}><Workspace name={name} companies={companies} /></MeContext>
+  if (!companies.length) return <Blocked message="Your account has no access to any company. Ask your administrator." />
+  return <MeContext value={me}><Workspace name={me.business} companies={companies} /></MeContext>
 }
 
 /** All a cashier needs. Somebody with nothing beyond this goes straight to the billing screen. */
@@ -92,9 +99,10 @@ const counter = ['sales.view_own', 'sales.create', 'sales.hold', 'sales.payment.
 function Workspace({ name, companies }: { name: string; companies: Company[] }) {
   const { t } = useI18n()
   const { me, can } = useMe()
-  const [companyId, setCompanyId] = useState(() => Number(localStorage.getItem('company')))
+  const chosen = `company-${session.shop}`
+  const [companyId, setCompanyId] = useState(() => Number(localStorage.getItem(chosen)))
   const company = companies.find((c) => c.id === companyId) ?? companies.find((c) => c.is_active) ?? companies[0]
-  const choose = (id: number) => { localStorage.setItem('company', String(id)); setCompanyId(id) }
+  const choose = (id: number) => { localStorage.setItem(chosen, String(id)); setCompanyId(id) }
   const oneCompany = companies.length === 1 && me.subscription.limits?.companies === 1
 
   const canSell = can('sales.create') && can('sales.payment.create') && can('registers.operate')
@@ -150,10 +158,20 @@ function Workspace({ name, companies }: { name: string; companies: Company[] }) 
     ] },
     { label: 'Reports', icon: BarChart3, pages: [
       { to: '/reports/sales', label: 'Sales Report', icon: TrendingUp, show: reports, element: <SalesReport /> },
+      { to: '/reports/bill-profit', label: 'Profit per Bill', icon: Coins, show: reports, element: <BillProfit /> },
+      { to: '/reports/purchases', label: 'Purchase Report', icon: ShoppingCart, show: reports, element: <PurchaseReport /> },
+      { to: '/reports/stock-movement', label: 'Stock Movement', icon: History, show: reports, element: <StockMovement /> },
+      { to: '/reports/reorder', label: 'Items to Reorder', icon: BellRing, show: reports, element: <Reorder /> },
+      { to: '/reports/fast-slow', label: 'Fast and Slow Items', icon: Gauge, show: reports, element: <FastSlow /> },
+      { to: '/reports/damage', label: 'Damage and Adjustments', icon: TriangleAlert, show: reports, element: <DamageReport /> },
+    ] },
+    { label: 'Account Reports', icon: BarChart3, pages: [
       { to: '/reports/profit-loss', label: 'Profit and Loss', icon: CircleDollarSign, show: reports, element: <ProfitLoss /> },
       { to: '/reports/receivable', label: 'Who Owes You', icon: UserRoundPlus, show: reports, element: <OpenInvoices kind="customer" key="customer" /> },
       { to: '/reports/payable', label: 'Whom You Owe', icon: UserRoundMinus, show: reports, element: <OpenInvoices kind="vendor" key="vendor" /> },
       { to: '/reports/ledger', label: 'Account Statement', icon: ScrollText, show: reports, element: <Ledger /> },
+      { to: '/reports/cash-book', label: 'Cash and Bank Book', icon: Landmark, show: reports, element: <CashBook /> },
+      { to: '/reports/day-book', label: 'Day Book', icon: CalendarDays, show: reports, element: <DayBook /> },
       { to: '/reports/vat', label: 'VAT Report', icon: Percent, show: reports, element: <VatReport /> },
       { to: '/reports/balance-sheet', label: 'Balance Sheet', icon: PieChart, show: reports, element: <BalanceSheet /> },
       { to: '/reports/trial-balance', label: 'Trial Balance', icon: Scale, show: reports, element: <TrialBalance /> },

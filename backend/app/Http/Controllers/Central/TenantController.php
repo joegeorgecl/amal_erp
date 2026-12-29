@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Central;
 
 use App\Http\Controllers\Controller;
 use App\Models\Central\ActivityLog;
-use App\Models\Central\Domain;
 use App\Models\Central\Tenant;
 use App\Models\Tenant\User;
 use App\Services\Tenancy\PlanLimits;
@@ -12,7 +11,6 @@ use App\Services\Tenancy\TenantProvisioner;
 use App\Support\ApiException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 class TenantController extends Controller
@@ -22,8 +20,8 @@ class TenantController extends Controller
     public function index(Request $request): JsonResponse
     {
         $search = trim((string) $request->query('search'));
-        $page = Tenant::with(['domains', 'subscription.plan'])
-            ->when($search !== '', fn ($q) => $q->where(fn ($q) => $q->whereLike('name', "%$search%")->orWhereLike('contact_email', "%$search%")))
+        $page = Tenant::with('subscription.plan')
+            ->when($search !== '', fn ($q) => $q->where(fn ($q) => $q->whereLike('name', "%$search%")->orWhereLike('contact_email', "%$search%")->orWhereRaw('CAST(shop_id AS text) = ?', [$search])))
             ->when($request->query('status'), fn ($q, $status) => $q->where('status', $status))
             ->latest()->paginate(20);
 
@@ -35,15 +33,7 @@ class TenantController extends Controller
         $data = $request->validate([
             'name' => 'required|string|max:150',
             'company_name' => 'required|string|max:150',
-            'slug' => [
-                'required', 'string', 'max:40', 'regex:/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/', Rule::unique('tenants'),
-                function ($attribute, $value, $fail) {
-                    $domain = $value.'.'.config('platform.base_domain');
-                    if (in_array($domain, config('tenancy.central_domains'), true) || in_array($value, ['www', 'api', 'mail'], true) || Domain::where('domain', $domain)->exists()) {
-                        $fail('This address is not available.');
-                    }
-                },
-            ],
+            'country' => ['required', Rule::in(array_keys(config('company_defaults.currencies')))],
             'contact_name' => 'required|string|max:150',
             'contact_email' => 'required|email|max:150',
             'contact_phone' => 'nullable|string|max:30',
@@ -120,7 +110,7 @@ class TenantController extends Controller
         }
         ActivityLog::record('tenant.activation_link_issued', $tenant->id);
 
-        return response()->json(['activation_url' => $tenant->frontendUrl("/activate#$token")]);
+        return response()->json(['activation_url' => $tenant->activationPath($token)]);
     }
 
     public function updateSubscription(Request $request, string $id): JsonResponse
@@ -142,52 +132,12 @@ class TenantController extends Controller
         return response()->json($this->present($tenant->fresh(), detail: true));
     }
 
-    public function addDomain(Request $request, string $id): JsonResponse
-    {
-        $tenant = Tenant::findOrFail($id);
-        $request->merge(['domain' => Str::lower(trim((string) $request->input('domain')))]);
-        $base = '.'.config('platform.base_domain');
-        $data = $request->validate([
-            'domain' => [
-                'required', 'string', 'max:190', 'regex:/^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$/', 'unique:domains,domain',
-                function ($attribute, $value, $fail) use ($base) {
-                    if (in_array($value, config('tenancy.central_domains'), true) || str_ends_with($value, $base)) {
-                        $fail('Enter a domain that the customer owns.');
-                    }
-                },
-            ],
-        ]);
-        $tenant->domains()->create(['domain' => $data['domain'], 'verification_token' => Str::random(40)]);
-        ActivityLog::record('domain.added', $tenant->id, $data);
-
-        return response()->json($this->present($tenant->fresh(), detail: true), 201);
-    }
-
-    public function verifyDomain(string $id, int $domainId): JsonResponse
-    {
-        $tenant = Tenant::findOrFail($id);
-        $domain = $tenant->domains()->findOrFail($domainId);
-        $records = @dns_get_record('_pos-verify.'.$domain->domain, DNS_TXT) ?: [];
-        if (! in_array($domain->verification_token, array_column($records, 'txt'), true)) {
-            throw new ApiException('domain_not_verified', 'The DNS TXT record was not found yet. DNS changes can take some time.');
-        }
-        $domain->update(['verification_status' => 'verified']);
-        ActivityLog::record('domain.verified', $tenant->id, ['domain' => $domain->domain]);
-
-        return response()->json($this->present($tenant->fresh(), detail: true));
-    }
-
     private function present(Tenant $tenant, bool $detail = false): array
     {
-        $tenant->loadMissing(['domains', 'subscription.plan']);
+        $tenant->loadMissing('subscription.plan');
         $sub = $tenant->subscription;
         $out = [
-            ...$tenant->only('id', 'tenant_code', 'name', 'slug', 'status', 'contact_name', 'contact_email', 'contact_phone', 'created_at'),
-            'url' => $tenant->frontendUrl(),
-            'domains' => $tenant->domains->map(fn ($d) => [
-                ...$d->only('id', 'domain', 'is_primary', 'verification_status'),
-                'verification_record' => $d->verification_status === 'pending' ? ['name' => '_pos-verify.'.$d->domain, 'value' => $d->verification_token] : null,
-            ]),
+            ...$tenant->only('id', 'tenant_code', 'name', 'shop_id', 'status', 'contact_name', 'contact_email', 'contact_phone', 'created_at'),
             'subscription' => $sub ? [...$sub->only('plan_id', 'billing_cycle', 'status', 'starts_at', 'expires_at', 'custom_max_companies', 'custom_max_branches', 'custom_max_users'), 'plan' => $sub->plan->name, 'usable' => $sub->isUsable()] : null,
         ];
         if ($detail) {

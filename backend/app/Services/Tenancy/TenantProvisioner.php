@@ -32,19 +32,12 @@ class TenantProvisioner
             $tenant = Tenant::create([
                 'tenant_code' => 'T-'.Str::upper(Str::random(6)),
                 'name' => $data['name'],
-                'slug' => $data['slug'],
                 'status' => 'provisioning',
                 'contact_name' => $data['contact_name'],
                 'contact_email' => Str::lower($data['contact_email']),
                 'contact_phone' => $data['contact_phone'] ?? null,
                 'initial_company_name' => $data['company_name'],
-            ]);
-
-            $tenant->domains()->create([
-                'domain' => $data['slug'].'.'.config('platform.base_domain'),
-                'is_primary' => true,
-                'verification_status' => 'verified',
-                'verification_token' => Str::random(40),
+                'initial_country' => $data['country'] ?? 'SA',
             ]);
 
             $onTrial = $plan->trial_days > 0;
@@ -60,7 +53,7 @@ class TenantProvisioner
                 },
             ]);
 
-            return $tenant;
+            return $tenant->refresh(); // the database chose the Shop ID
         });
     }
 
@@ -79,7 +72,7 @@ class TenantProvisioner
             $token = $this->step($tenant, 'create_company_and_owner', fn () => $tenant->run(fn () => $this->seed($tenant)));
             $tenant->update(['status' => 'active']);
 
-            return $tenant->frontendUrl("/activate#$token");
+            return $tenant->activationPath($token);
         } catch (Throwable $e) {
             // The tenancy package does not switch back by itself when a migration throws.
             tenancy()->end();
@@ -125,7 +118,11 @@ class TenantProvisioner
     {
         return DB::transaction(function () use ($tenant) {
             if (! Company::exists()) {
-                app(CompanySetup::class)->run(Company::create(['name' => $tenant->initial_company_name]));
+                // The country decides the tax groups, so it must be right before the setup runs.
+                $country = $tenant->initial_country ?? 'SA';
+                app(CompanySetup::class)->run(Company::create([
+                    'name' => $tenant->initial_company_name, 'country_code' => $country, 'currency' => config("company_defaults.currencies.$country"),
+                ]));
             }
 
             foreach (config('permissions.starter_roles') as $name => $permissions) {

@@ -79,6 +79,18 @@ class Reports
         return ['opening' => $opening, 'rows' => $rows, 'debit' => $sum->debit, 'credit' => $sum->credit, 'closing' => bcadd($opening, bcsub($sum->debit, $sum->credit, 3), 3), 'complete' => $sum->n <= self::LEDGER_LIMIT];
     }
 
+    /** Every entry in the books, day by day, with all its lines. */
+    public function dayBook(string $from, string $to): array
+    {
+        $period = fn () => $this->lines()->whereBetween('e.entry_date', [$from, $to]);
+        $sum = $period()->selectRaw('COALESCE(sum(l.debit), 0) AS debit, COALESCE(sum(l.credit), 0) AS credit, count(*) AS n')->first();
+        $rows = $period()->join('accounts as a', 'a.id', 'l.account_id')->leftJoin('customers as c', 'c.id', 'l.customer_id')->leftJoin('vendors as v', 'v.id', 'l.vendor_id')
+            ->orderBy('e.entry_date')->orderBy('e.id')->orderBy('l.id')->limit(self::LEDGER_LIMIT)
+            ->get(['l.id', 'e.id as entry_id', 'e.number', 'e.entry_date', 'e.description', 'a.code', 'a.name', 'a.name_ar', 'l.debit', 'l.credit', DB::raw('COALESCE(c.name, v.name) AS party')]);
+
+        return ['rows' => $rows, 'debit' => $sum->debit, 'credit' => $sum->credit, 'complete' => $sum->n <= self::LEDGER_LIMIT];
+    }
+
     /** Who owes the shop (customer) or whom the shop owes (vendor), today, by how late the invoices are. */
     public function openInvoices(string $kind): array
     {
@@ -136,28 +148,6 @@ class Reports
             ->leftJoin('journal_entries as o', 'o.id', 'e.reversal_of_id')->whereRaw("COALESCE(o.source_type, e.source_type) IN ('manual', 'voucher')")->sum(DB::raw('l.credit - l.debit'));
 
         return ['output' => $output, 'input' => $input, 'totals' => ['output' => $tax($output), 'input' => $tax($input), 'due' => bcsub($tax($output), $tax($input), 3), 'manual' => bcadd((string) $manual, '0', 3)]];
-    }
-
-    public const SALES_BY = ['day', 'product', 'category', 'customer', 'user', 'branch'];
-
-    /** What was sold, less what came back. Amounts are before tax unless they say otherwise. */
-    public function sales(string $from, string $to, string $by): array
-    {
-        [$key, $name, $nameAr] = [
-            'day' => ['x.day::text', 'x.day::text', 'NULL::text'], 'product' => ['p.id', 'p.name', 'p.name_ar'], 'category' => ['g.id', 'g.name', 'g.name_ar'],
-            'customer' => ['c.id', 'c.name', 'c.name_ar'], 'user' => ['u.id', 'u.name', 'NULL::text'], 'branch' => ['b.id', 'b.name', 'b.name_ar'],
-        ][$by];
-        $day = fn (string $column) => "($column AT TIME ZONE 'UTC' AT TIME ZONE '{$this->company->timezone()}')::date";
-        $where = fn (Builder $q) => $q->where('s.company_id', $this->company->id)->when($this->branchId, fn ($q) => $q->where('s.branch_id', $this->branchId));
-        $sold = $where(DB::table('sales as s'))->join('sale_lines as l', 'l.sale_id', 's.id')->selectRaw("{$day('s.sold_at')} AS day, s.id AS bill, s.branch_id, COALESCE(s.salesperson_id, s.user_id) AS user_id, s.customer_id, l.product_id, l.quantity * l.factor AS quantity, l.net, l.tax, l.total, l.cost");
-        $back = $where(DB::table('sales as s'))->join('sale_returns as r', 'r.sale_id', 's.id')->join('sale_return_lines as z', 'z.sale_return_id', 'r.id')->join('sale_lines as l', 'l.id', 'z.sale_line_id')
-            ->selectRaw("{$day('r.returned_at')} AS day, NULL::bigint AS bill, s.branch_id, COALESCE(s.salesperson_id, s.user_id) AS user_id, s.customer_id, l.product_id, -z.quantity * l.factor AS quantity, -z.net, -z.tax, -z.total, -z.cost");
-        $sums = 'count(DISTINCT x.bill) AS bills, sum(x.quantity) AS quantity, sum(x.net) AS net, sum(x.tax) AS tax, sum(x.total) AS total, sum(x.cost) AS cost, sum(x.net - x.cost) AS profit';
-        $query = fn () => DB::query()->fromSub($sold->clone()->unionAll($back->clone()), 'x')->whereBetween('x.day', [$from, $to])->join('products as p', 'p.id', 'x.product_id')->leftJoin('categories as g', 'g.id', 'p.category_id')
-            ->join('customers as c', 'c.id', 'x.customer_id')->join('users as u', 'u.id', 'x.user_id')->join('branches as b', 'b.id', 'x.branch_id');
-        $rows = $query()->groupByRaw("$key, $name, $nameAr")->selectRaw("$key AS id, $name AS name, $nameAr AS name_ar, $sums")->orderByRaw($by === 'day' ? '1' : 'sum(x.net) DESC, 1')->limit(1000)->get();
-
-        return ['rows' => $rows, 'totals' => $query()->selectRaw($sums)->first()];
     }
 
     public function yearStart(string $date): string

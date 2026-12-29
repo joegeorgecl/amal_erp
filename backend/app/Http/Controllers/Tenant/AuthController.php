@@ -30,7 +30,7 @@ class AuthController extends Controller
         // Hash even when there is no such user, so response time does not reveal which accounts exist.
         $valid = $user ? Hash::check($data['password'], $user->password) : ! Hash::make($data['password']);
         if (! $valid) {
-            throw ValidationException::withMessages(['login' => 'These credentials are not correct.']);
+            throw ValidationException::withMessages(['login' => 'The username or password is not correct for this shop.']);
         }
 
         $user->update(['last_login_at' => now()]);
@@ -71,7 +71,7 @@ class AuthController extends Controller
         $sub = Subscription::with('plan')->where('tenant_id', tenant('id'))->first();
 
         return response()->json([
-            ...$user->only('id', 'name', 'username', 'email', 'is_owner'),
+            ...$user->only('id', 'name', 'username', 'email', 'is_owner'), 'business' => tenant('name'),
             // For showing and hiding menus only. Every request is checked again on the server.
             'permissions' => $user->is_owner
                 ? AccessControl::allPermissions()

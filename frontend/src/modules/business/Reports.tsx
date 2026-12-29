@@ -12,8 +12,8 @@ import { useBranches, useCompany, useMe } from './data'
 import { today } from './documents'
 
 /** One description of a report serves the screen, the printed page and the Excel file. Figures are the last columns. */
-type Column = { header: string; kind?: 'money' | 'number' | 'date' }
-type Line = { id: string | number; cells: (string | number | null | undefined)[]; style?: 'head' | 'total' | 'grand'; to?: string }
+export type Column = { header: string; kind?: 'money' | 'number' | 'date' }
+export type Line = { id: string | number; cells: (string | number | null | undefined)[]; style?: 'head' | 'total' | 'grand'; to?: string }
 type Sheet = { columns: Column[]; lines: Line[]; note?: string }
 
 const iso = (d: Date) => d.toLocaleDateString('en-CA')
@@ -31,7 +31,7 @@ function periods(startMonth: number) {
 }
 
 /** Period and branch, kept in the address so a report can be linked and reloaded. */
-function useFilters(start: 'month' | 'year' | 'quarter' = 'month') {
+export function useFilters(start: 'today' | 'month' | 'year' | 'quarter' = 'month') {
   const { company, canHere } = useCompany()
   const { data } = useBranches()
   const [params, setParams] = useSearchParams()
@@ -43,9 +43,9 @@ function useFilters(start: 'month' | 'year' | 'quarter' = 'month') {
   const branch = Number(params.get('branch')) || (whole ? 0 : branches[0]?.id ?? 0)
   return { params, set, ranges, whole, branches, from, to, branch, ready: whole || !!branch, query: { company_id: company.id, branch_id: branch || undefined, from, to } }
 }
-type Filters = ReturnType<typeof useFilters>
+export type Filters = ReturnType<typeof useFilters>
 
-function useReport<T>(path: string, f: Filters, more: Record<string, unknown> = {}, enabled = true) {
+export function useReport<T>(path: string, f: Filters, more: Record<string, unknown> = {}, enabled = true) {
   const params = { ...f.query, ...more }
   return useQuery({ queryKey: ['report', path, params], enabled: f.ready && enabled, queryFn: async () => (await api.get<T>(`reports/${path}`, { params })).data })
 }
@@ -66,7 +66,7 @@ function download(name: string, sheet: Sheet, t: (s: string) => string) {
 
 const styles = { head: 'bg-slate-50 font-semibold', total: 'border-t border-slate-300 font-semibold', grand: 'border-y-2 border-slate-400 bg-brand-soft/60 text-base font-bold' }
 
-function ReportPage({ title, subtitle, filters: f, period = 'range', extra, sheet, loading, error, heading, children }: { title: string; subtitle: string; filters: Filters; period?: 'range' | 'date' | 'none'; extra?: ReactNode; sheet?: Sheet; loading: boolean; error: unknown; heading?: string; children?: ReactNode }) {
+export function ReportPage({ title, subtitle, filters: f, period = 'range', empty = 'Nothing in this period.', extra, sheet, loading, error, heading, children }: { title: string; subtitle: string; filters: Filters; period?: 'range' | 'date' | 'none'; empty?: string; extra?: ReactNode; sheet?: Sheet; loading: boolean; error: unknown; heading?: string; children?: ReactNode }) {
   const { t } = useI18n()
   const { can } = useMe()
   const { company } = useCompany()
@@ -106,7 +106,7 @@ function ReportPage({ title, subtitle, filters: f, period = 'range', extra, shee
                   })}
                 </tr>
               ))}
-              {!sheet.lines.length && <tr><td colSpan={sheet.columns.length} className="px-4 py-10 text-center text-slate-500">{t('Nothing in this period.')}</td></tr>}
+              {!sheet.lines.length && <tr><td colSpan={sheet.columns.length} className="px-4 py-10 text-center text-slate-500">{t(empty)}</td></tr>}
             </tbody>
           </table>
         </div>

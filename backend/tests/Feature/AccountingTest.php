@@ -50,7 +50,7 @@ class AccountingTest extends TestCase
 
     private function send(string $method, string $path, array $data = [], ?string $token = null): TestResponse
     {
-        return $this->api('alpha.localhost', $method, $path, $data, $token ?? $this->owner);
+        return $this->api('alpha', $method, $path, $data, $token ?? $this->owner);
     }
 
     private function ids(string $path): array
@@ -294,6 +294,102 @@ class AccountingTest extends TestCase
         $this->report('ledger', ['kind' => 'account', 'id' => $this->accounts['Rent']])->assertJsonPath('closing', '20.000');
         $this->report('profit-loss', ['branch_id' => $this->branch])->assertJsonPath('totals.net', '20.000');
         $this->assertBooksAgree();
+    }
+
+    public function test_reports_about_goods_agree_with_the_books(): void
+    {
+        $vat = $this->ids('tax-groups')['VAT 15%'];
+        $purchase = $this->buy('100', '586.50', ['charges' => [['name' => 'Freight', 'amount' => '10', 'tax_group_id' => $vat]]]); // 510 for 100 pieces
+        $bought = $this->send('GET', "purchases/$purchase")->json('lines.0.id');
+        $this->send('POST', "purchases/$purchase/returns", ['uuid' => (string) Str::uuid(), 'reason' => 'x', 'lines' => [['purchase_line_id' => $bought, 'quantity' => '20']]])->assertCreated();
+        $sale = $this->invoice('10', '115.00');
+        $line = $this->send('GET', "sales/$sale")->json('lines.0.id');
+        $this->send('POST', "sales/$sale/returns", ['uuid' => (string) Str::uuid(), 'reason' => 'x', 'method' => 'bank', 'lines' => [['sale_line_id' => $line, 'quantity' => '2', 'restock' => true]]])->assertCreated();
+        $water = $this->ids('products')['Water'];
+        $adjust = fn (string $type, string $quantity) => $this->send('POST', 'stock-adjustments', ['uuid' => (string) Str::uuid(), 'branch_id' => $this->branch, 'type' => $type, 'lines' => [['product_id' => $water, 'quantity' => $quantity]]])->assertCreated();
+        $adjust('damage', '5');
+        $adjust('count', '68');
+        $value = number_format($this->balance('Merchandise Inventory'), 3, '.', '');
+
+        // One line for the bill and one for the return; together the sales report and the profit in the books.
+        $bills = $this->report('bills')->assertOk()->assertJsonCount(2, 'rows')->assertJsonPath('complete', true)->json();
+        $this->assertSame(['return', 'invoice'], array_column($this->report('bills', ['order' => 'lowest'])->json('rows'), 'kind'));
+        $this->assertSame(['100.000', '51.000', '49.000'], array_values(array_intersect_key(collect($bills['rows'])->firstWhere('kind', 'invoice'), ['net' => 1, 'cost' => 1, 'profit' => 1])));
+        $this->assertSame(['net' => '80.000', 'cost' => '40.800', 'profit' => '39.200'], $bills['totals']);
+        $this->assertSame($bills['totals'], array_intersect_key($this->report('sales', ['by' => 'day'])->json('totals'), $bills['totals']));
+
+        // 100 at 5 and freight 10, less 20 sent back
+        foreach (['day' => 1, 'vendor' => 1, 'branch' => 1, 'product' => 2, 'category' => 2] as $by => $count) {
+            $r = $this->report('purchases', ['by' => $by])->assertOk()->assertJsonCount($count, 'rows')->json('totals');
+            $this->assertSame([1, 80.0, '410.000', '61.500', '471.500'], [$r['bills'], (float) $r['quantity'], $r['net'], $r['tax'], $r['total']]);
+        }
+        $this->assertEquals($this->balance('Accounts Payable'), 471.5);
+
+        $moved = $this->report('stock-movement')->assertOk()->assertJsonCount(1, 'rows')->assertJsonPath('totals.value', $value)->json('rows.0');
+        $this->assertSame([0.0, 80.0, -8.0, 0.0, -4.0, 68.0], array_map(fn ($k) => (float) $moved[$k], ['opening', 'bought', 'sold', 'moved', 'adjusted', 'closing']));
+        $tomorrow = now('Asia/Riyadh')->addDay()->toDateString();
+        $later = $this->report('stock-movement', ['from' => $tomorrow, 'to' => $tomorrow])->assertJsonPath('totals.value', $value)->json('rows.0');
+        $this->assertSame([68.0, 0.0, 68.0], [(float) $later['opening'], (float) $later['bought'], (float) $later['closing']]);
+        $history = $this->report('stock-movement', ['product_id' => $water])->assertOk()->assertJsonCount(6, 'rows')->json();
+        $this->assertSame([0.0, 103.0, 35.0, 68.0, 68.0], [(float) $history['opening'], (float) $history['came'], (float) $history['went'], (float) $history['closing'], (float) last($history['rows'])['balance']]);
+        $this->assertNotNull($history['rows'][0]['number']);
+
+        $lost = $this->report('adjustments', ['type' => 'damage'])->assertOk()->assertJsonCount(1, 'rows')->json();
+        $this->assertSame([-5.0, $lost['rows'][0]['value']], [(float) $lost['rows'][0]['quantity'], $lost['totals']['value']]);
+        $all = $this->report('adjustments')->assertJsonCount(2, 'rows')->json('totals.value');
+        // The books also have the freight that was lost with the returned goods.
+        $this->assertEqualsWithDelta($this->balance('Stock Losses and Adjustments'), 2 - (float) $all, 0.001);
+
+        $fast = $this->report('speed', ['show' => 'fast', 'from' => $this->today])->assertOk()->assertJsonCount(1, 'rows')->json('rows.0');
+        $this->assertSame([8.0, '80.000', 68.0, $value, 8.0, $this->today], [(float) $fast['quantity'], $fast['net'], (float) $fast['stock'], $fast['value'], (float) $fast['days_left'], $fast['last_sold']]);
+
+        $book = $this->report('day-book')->assertOk()->assertJsonPath('complete', true)->json();
+        $this->assertSame([$book['debit'], $this->report('trial-balance')->json('totals.debit')], [$book['credit'], $book['debit']]);
+        $this->assertSame(['Bank Account', 'Card Payments Clearing', 'Cash on Hand'], collect($this->report('parties', ['kind' => 'cash'])->assertOk()->json('data'))->pluck('name')->sort()->values()->all());
+        $this->report('parties', ['kind' => 'product'])->assertOk()->assertJsonPath('data.0.id', $water);
+        $this->assertBooksAgree();
+    }
+
+    public function test_the_reorder_and_slow_lists(): void
+    {
+        $product = fn (string $name, ?string $level) => $this->send('POST', 'products', [
+            'company_id' => $this->company, 'name' => $name, 'type' => 'stock', 'category_id' => $this->ids('categories')['General'], 'tax_group_id' => $this->ids('tax-groups')['VAT 15%'],
+            'price_includes_tax' => false, 'cost_price' => '5', 'reorder_level' => $level, 'units' => [['unit_id' => $this->ids('units')['Piece'], 'is_base' => true, 'factor' => 1, 'selling_price' => '10']],
+        ])->assertCreated()->json();
+        $juice = $product('Juice', '10');
+        $product('Paper', null);
+        $second = $this->send('POST', 'branches', ['company_id' => $this->company, 'code' => 'B2', 'name' => 'Second'])->assertCreated()->json('id');
+        $this->send('POST', 'stock/adjust', ['branch_id' => $this->branch, 'product_id' => $juice['id'], 'quantity' => '9', 'type' => 'opening', 'unit_cost' => '5'])->assertCreated();
+        $this->send('POST', 'stock/adjust', ['branch_id' => $second, 'product_id' => $juice['id'], 'quantity' => '11', 'type' => 'opening', 'unit_cost' => '5'])->assertCreated();
+
+        // Only the branch that is low, and only products with a level
+        $this->report('reorder')->assertOk()->assertJsonCount(1, 'rows')->assertJsonPath('rows.0.name', 'Juice')->assertJsonPath('rows.0.vendor', null);
+        $this->report('reorder', ['branch_id' => $second])->assertJsonCount(0, 'rows');
+        $figures = fn () => array_map(floatval(...), array_intersect_key($this->report('reorder')->json('rows.0'), ['stock' => 1, 'reorder_level' => 1, 'coming' => 1, 'short' => 1]));
+        $this->assertEquals(['stock' => 9, 'reorder_level' => 10, 'coming' => 0, 'short' => 1], $figures());
+
+        // An order counts once it is approved, and only for what has not arrived
+        $order = $this->send('POST', 'purchase-orders', ['uuid' => (string) Str::uuid(), 'branch_id' => $this->branch, 'vendor_id' => $this->vendor, 'with_tax' => true, 'prices_include_tax' => false, 'expected_total' => '17.25', 'order_date' => $this->today,
+            'lines' => [['product_unit_id' => $juice['units'][0]['id'], 'quantity' => '3', 'unit_price' => '5', 'discount' => '0']]])->assertCreated();
+        $this->assertEquals(0, $figures()['coming']);
+        $this->send('POST', "purchase-orders/{$order->json('id')}/status", ['action' => 'approve'])->assertOk();
+        $this->assertEquals(['stock' => 9, 'reorder_level' => 10, 'coming' => 3, 'short' => 0], $figures());
+        $this->send('POST', "purchase-orders/{$order->json('id')}/receipts", ['uuid' => (string) Str::uuid(), 'lines' => [['purchase_order_line_id' => $order->json('lines.0.id'), 'quantity' => '1']]])->assertCreated();
+        $this->assertEquals(['stock' => 10, 'reorder_level' => 10, 'coming' => 2, 'short' => 0], $figures());
+
+        // Nothing was sold, so the juice is a slow item and not a fast one
+        $this->report('speed', ['show' => 'fast'])->assertJsonCount(0, 'rows');
+        $slow = $this->report('speed', ['show' => 'slow'])->assertJsonCount(1, 'rows')->json('rows.0');
+        $this->assertSame([21.0, null, null], [(float) $slow['stock'], $slow['days_left'], $slow['last_sold']]);
+
+        // Somebody who may see the reports of one branch gets nothing of the others
+        $manager = $this->staff('Branch Manager');
+        foreach (['bills' => [], 'purchases' => ['by' => 'day'], 'stock-movement' => [], 'reorder' => [], 'speed' => ['show' => 'slow'], 'adjustments' => [], 'day-book' => []] as $name => $query) {
+            $this->report($name, $query, $manager)->assertForbidden();
+            $this->report($name, [...$query, 'branch_id' => $second], $manager)->assertForbidden();
+            $this->report($name, [...$query, 'branch_id' => $this->branch], $manager)->assertOk();
+        }
+        $this->assertEquals(10, (float) $this->report('speed', ['show' => 'slow', 'branch_id' => $this->branch], $manager)->json('rows.0.stock'));
     }
 
     public function test_who_may_do_what(): void

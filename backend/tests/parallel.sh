@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.." && . ../tools/env.sh
 workers=3
 files=("$@"); [ $# -eq 0 ] && files=(tests/Feature/*Test.php $(ls tests/Unit/*Test.php 2>/dev/null))
 bash ../tools/testdb-start.sh || { echo "The test database did not start. See .cache/testdb/server.log"; exit 1; }
-export DB_PORT=5434
+export DB_PORT=5436
 DB_DATABASE=postgres php artisan tinker --execute='
 foreach (range(1, '"$workers"') as $n) {
     if (! DB::connection("central")->select("SELECT 1 FROM pg_database WHERE datname = ?", ["pos_central_{$n}_test"])) {

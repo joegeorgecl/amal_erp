@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Http\Middleware\ResolveTenant;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
@@ -23,9 +24,9 @@ class AppServiceProvider extends ServiceProvider
         Password::defaults(fn () => Password::min(10)->letters()->numbers());
 
         RateLimiter::for('login', fn (Request $r) => [
-            Limit::perMinute(5)->by('login:'.$r->getHost().'|'.strtolower((string) $r->string('login')).'|'.$r->ip()),
+            Limit::perMinute(5)->by('login:'.$r->header(ResolveTenant::HEADER).'|'.strtolower((string) $r->string('login')).'|'.$r->ip()),
             Limit::perMinute(30)->by('login-ip:'.$r->ip()),
         ]);
-        RateLimiter::for('api', fn (Request $r) => Limit::perMinute(300)->by('api:'.$r->getHost().'|'.($r->user()?->getAuthIdentifier() ?? $r->ip())));
+        RateLimiter::for('api', fn (Request $r) => Limit::perMinute(300)->by('api:'.$r->header(ResolveTenant::HEADER).'|'.($r->user()?->getAuthIdentifier() ?? $r->ip())));
     }
 }

@@ -50,7 +50,7 @@ class TenantAccessTest extends TestCase
 
     private function call_(string $method, string $path, array $data, string $token): TestResponse
     {
-        return $this->api('alpha.localhost', $method, $path, $data, $token);
+        return $this->api('alpha', $method, $path, $data, $token);
     }
 
     private function employee(string $name, array $assignments): array
@@ -63,12 +63,17 @@ class TenantAccessTest extends TestCase
         $this->tenant('alpha');
         $this->tenant('beta');
         $alpha = $this->ownerToken('alpha');
-        $this->api('alpha.localhost', 'GET', 'companies', [], $alpha)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.name', 'Alpha Trading');
-        // Alpha's token is meaningless on Beta's domain, whatever headers or parameters are sent.
-        $this->api('beta.localhost', 'GET', 'companies?tenant=alpha', [], $alpha)->assertUnauthorized();
-        $this->api('beta.localhost', 'POST', 'login', ['login' => 'owner@alpha.test', 'password' => self::PASSWORD])->assertUnprocessable();
-        $this->api('alpha.localhost', 'GET', 'companies')->assertUnauthorized();
-        $this->api('nobody.localhost', 'GET', 'companies', [], $alpha)->assertNotFound();
+        $this->api('alpha', 'GET', 'companies', [], $alpha)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.name', 'Alpha Trading');
+        // Alpha's token and password are worth nothing with Beta's Shop ID, even though both tokens have the same number.
+        $this->ownerToken('beta');
+        $this->api('beta', 'GET', 'companies', [], $alpha)->assertUnauthorized();
+        $this->api('beta', 'POST', 'login', ['login' => 'owner@alpha.test', 'password' => self::PASSWORD])->assertUnprocessable();
+        $this->api('alpha', 'GET', 'companies')->assertUnauthorized();
+        foreach (['9999', '', '0', '-1', '1001 OR 1=1', '99999999999999', 'alpha-shop'] as $wrong) {
+            $this->api($wrong, 'GET', 'companies', [], $alpha)->assertNotFound()->assertJsonPath('code', 'tenant_not_found');
+        }
+        $this->api(null, 'GET', 'companies', [], $alpha)->assertNotFound();
+        $this->assertSame(1, $this->shops['beta'] - $this->shops['alpha']);
     }
 
     public function test_owner_manages_companies_branches_and_employees(): void
@@ -84,10 +89,25 @@ class TenantAccessTest extends TestCase
 
         $res = $this->call_('POST', 'employees', $this->employee('ali', [['role_id' => $role, 'branch_id' => $branch]]), $owner)->assertCreated();
         $res->assertJsonPath('employee.assignments.0.company_id', $id)->assertJsonPath('employee.activated', false);
-        [, $token] = explode('#', $res->json('activation_url'));
-        $this->api('alpha.localhost', 'POST', 'activate', ['token' => $token, 'password' => self::PASSWORD, 'password_confirmation' => self::PASSWORD])->assertOk();
+        $token = explode('.', $res->json('activation_url'))[1];
+        $this->api('alpha', 'POST', 'activate', ['token' => $token, 'password' => self::PASSWORD, 'password_confirmation' => self::PASSWORD])->assertOk();
         $this->call_('GET', 'user', [], $this->login('alpha', 'ali'))->assertJsonPath('permissions', ['sales.create', 'sales.return']);
         $this->assertContains('role', array_column($this->call_('GET', 'audit-logs', [], $owner)->json('data'), 'entity_type'));
+    }
+
+    public function test_a_company_always_keeps_one_active_branch(): void
+    {
+        $this->tenant('alpha');
+        $owner = $this->ownerToken('alpha');
+        $main = $this->call_('GET', 'branches', [], $owner)->assertJsonCount(1, 'data')->json('data.0');
+        $off = ['code' => $main['code'], 'name' => $main['name'], 'is_active' => false];
+        $this->call_('PUT', "branches/$main[id]", $off, $owner)->assertJsonPath('code', 'last_branch');
+        $this->call_('PUT', "branches/$main[id]", [...$off, 'is_active' => true, 'name' => 'Shop'], $owner)->assertOk();
+
+        $second = ['company_id' => $main['company_id'], 'code' => 'TWO', 'name' => 'Second'];
+        $id = $this->call_('POST', 'branches', $second, $owner)->assertCreated()->json('id');
+        $this->call_('PUT', "branches/$main[id]", $off, $owner)->assertOk();
+        $this->call_('PUT', "branches/$id", [...$second, 'is_active' => false], $owner)->assertJsonPath('code', 'last_branch');
     }
 
     public function test_staff_see_only_their_own_company_and_branch(): void
@@ -182,7 +202,7 @@ class TenantAccessTest extends TestCase
         $data = [...$this->employee('cashier', [['role_id' => $b['cashier_role'], 'branch_id' => $b['riyadh']]]), 'is_active' => false];
         $this->call_('PUT', "employees/{$b['cashier']}", $data, $this->login('alpha', 'lead'))->assertOk();
         $this->call_('GET', 'user', [], $cashier)->assertUnauthorized();
-        $this->api('alpha.localhost', 'POST', 'login', ['login' => 'cashier', 'password' => self::PASSWORD])->assertUnprocessable();
+        $this->api('alpha', 'POST', 'login', ['login' => 'cashier', 'password' => self::PASSWORD])->assertUnprocessable();
     }
 
     public function test_plan_limits_and_expiry_are_enforced(): void

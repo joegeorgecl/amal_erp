@@ -77,7 +77,7 @@ export function Shifts() {
 }
 
 type StockRow = { id: number; sku: string; name: string; name_ar: string | null; unit: string; quantity: number; value: string; cost_price: string; reorder_level: string | null }
-const movementNames: Record<string, string> = {
+export const movementNames: Record<string, string> = {
   opening: 'Opening stock', count: 'Stock count', damage: 'Damaged or lost', sale: 'Sale', return: 'Sales return', purchase: 'Purchase', purchase_return: 'Purchase return', receipt: 'Goods received',
   receipt_cancelled: 'Receipt cancelled', transfer_out: 'Sent to branch', transfer_in: 'Came from branch', transfer_cancelled: 'Transfer cancelled', delivery: 'Sent to customer', delivery_cancelled: 'Delivery cancelled', revaluation: 'Price correction',
 }

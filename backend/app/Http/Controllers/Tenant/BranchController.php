@@ -9,6 +9,7 @@ use App\Models\Tenant\Company;
 use App\Services\Access\AccessControl;
 use App\Services\Access\Scope;
 use App\Services\Tenancy\PlanLimits;
+use App\Support\ApiException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -67,6 +68,13 @@ class BranchController extends Controller
         DB::transaction(function () use ($branch, $data) {
             if (($data['is_active'] ?? false) && ! $branch->is_active) {
                 $this->limits->assertCanAdd('branches');
+            }
+            if ($branch->is_active && ! ($data['is_active'] ?? true)) {
+                // The lock stops two people from switching off the last two branches at the same moment.
+                Company::whereKey($branch->company_id)->lockForUpdate()->first();
+                if (! Branch::where('company_id', $branch->company_id)->where('is_active', true)->whereKeyNot($branch->id)->exists()) {
+                    throw new ApiException('last_branch', 'A company needs at least one active branch. Add or activate another branch first.');
+                }
             }
             $branch->fill($data);
             $changed = array_keys($branch->getDirty());

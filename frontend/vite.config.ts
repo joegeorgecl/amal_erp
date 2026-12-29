@@ -8,7 +8,6 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 5173,
     strictPort: true,
-    // The original Host header is kept: Laravel uses it to find the customer.
-    proxy: { '/api': { target: 'http://127.0.0.1:8010', changeOrigin: false } },
+    proxy: { '/api': { target: 'http://127.0.0.1:8010' } },
   },
 })

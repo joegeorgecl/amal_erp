@@ -56,9 +56,9 @@ jobs:
           (require getcwd().'/bootstrap/app.php')->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
           $plan = App\Models\Central\Plan::create(['name' => 'Check', 'monthly_price' => 1, 'annual_price' => 10]);
           $p = app(App\Services\Tenancy\TenantProvisioner::class);
-          $t = $p->register(['name' => 'Demo', 'company_name' => 'Demo', 'slug' => 'demo', 'contact_name' => 'Owner', 'contact_email' => 'owner@demo.test', 'plan_id' => $plan->id, 'billing_cycle' => 'monthly']);
+          $t = $p->register(['name' => 'Demo', 'company_name' => 'Demo', 'contact_name' => 'Owner', 'contact_email' => 'owner@demo.test', 'plan_id' => $plan->id, 'billing_cycle' => 'monthly']);
           $p->provision($t) || exit(1);
-          echo $t->fresh()->status, "\n";
+          echo $t->fresh()->status, ' ', $t->shop_id, "\n";
           PHP
           sudo -u www-data php8.4 /tmp/shop.php
       - name: Open the pages
@@ -66,14 +66,12 @@ jobs:
         run: |
           exec > >(tee /tmp/out.log) 2>&1
           get() { curl -sk --max-time 30 --resolve "*:443:127.0.0.1" --resolve "*:80:127.0.0.1" "$@"; }
-          for host in admin.pos.test demo.pos.test; do
-            get -f "https://$host/" | grep '<div id="root">'
-            get -f "https://$host/api/v1/context"; echo
-          done
-          test "$(get -o /dev/null -w '%{http_code}' https://demo.pos.test/api/v1/companies)" = 401
-          test "$(get -o /dev/null -w '%{http_code}' http://demo.pos.test/)" = 301
-          # The internal question is not answered from outside, and strangers get no certificate.
-          get https://demo.pos.test/tls-check?domain=demo.pos.test | grep '<div id="root">'
+          code() { get -o /dev/null -w '%{http_code}' -H 'Accept: application/json' "$@"; }
+          for page in / /admin /activate; do get -f "https://pos.test$page" | grep '<div id="root">'; done
+          test "$(code -H 'X-Shop-Id: 1001' https://pos.test/api/v1/companies)" = 401
+          test "$(code -H 'X-Shop-Id: 1002' https://pos.test/api/v1/companies)" = 404
+          test "$(code https://pos.test/api/v1/platform/tenants)" = 401
+          test "$(code http://pos.test/)" = 308
           if get https://unknown.pos.test/; then exit 1; fi
       - name: Backup, put it back, update and install again
         shell: bash
@@ -83,7 +81,7 @@ jobs:
           sudo sh -c 'cd /tmp; port=$(sed -n s/^DB_PORT=//p /var/www/pos-erp/backend/.env); for f in /var/backups/pos-erp/*/*.dump; do sudo -u postgres pg_restore -p $port --clean --if-exists --exit-on-error --single-transaction -d $(basename $f .dump) < $f || exit 1; echo "restored $(basename $f)"; done'
           sudo bash /var/www/pos-erp/deploy/update.sh
           sudo LOCAL_CERTS=1 bash /var/www/pos-erp/deploy/install.sh pos.test
-          curl -skf --max-time 30 --resolve "demo.pos.test:443:127.0.0.1" https://demo.pos.test/api/v1/context
+          test "$(curl -sk -o /dev/null -w '%{http_code}' --max-time 30 --resolve "pos.test:443:127.0.0.1" -H 'X-Shop-Id: 1001' -H 'Accept: application/json' https://pos.test/api/v1/companies)" = 401
       - if: failure()
         run: (sudo journalctl -u caddy -u php8.4-fpm -n 15 --no-pager; sudo sh -c 'tail -n 15 /var/www/pos-erp/backend/storage/logs/*.log') >> /tmp/out.log 2>&1 || true
       - *report

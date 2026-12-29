@@ -3,7 +3,7 @@ import { Languages, LayoutGrid, Minus, Pause, Plus, ReceiptText, Search, Trash2,
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import { Button, ErrorNote, Field, Input, Select, Sheet } from '../../components/ui'
-import { api, readError } from '../../lib/api'
+import { api, readError, session } from '../../lib/api'
 import { amount, decimalsOf, plain } from '../../lib/countries'
 import { useI18n } from '../../lib/i18n'
 import { calculate, discountAmount, scale, unscale } from './cart'
@@ -22,7 +22,7 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
   const client = useQueryClient()
   const currency = shift.company.currency
   const places = decimalsOf(currency)
-  const store = `till-${shift.id}`
+  const store = `till-${session.shop}-${shift.id}` // shift numbers start at 1 in every shop
   const { data: catalog, error: loadError } = useQuery({ queryKey: ['pos', 'catalog', shift.id], staleTime: 60_000, refetchInterval: 120_000, queryFn: async () => (await api.get<Catalog>('pos/catalog')).data })
 
   // Kept in the browser, so a refresh or power cut does not lose the bill being made.

@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Models\Central\Domain;
 use App\Models\Central\Tenant;
 use Stancl\Tenancy\Bootstrappers\DatabaseTenancyBootstrapper;
 use Stancl\Tenancy\Bootstrappers\FilesystemTenancyBootstrapper;
@@ -16,14 +15,14 @@ return [
     'tenant_model' => Tenant::class,
     'id_generator' => UUIDGenerator::class,
 
-    'domain_model' => Domain::class,
+    'domain_model' => Stancl\Tenancy\Database\Models\Domain::class,
 
     /**
      * The list of domains hosting your central app.
      *
      * Only relevant if you're using the domain or subdomain identification middleware.
      */
-    'central_domains' => explode(',', env('CENTRAL_DOMAINS', 'admin.localhost,localhost,127.0.0.1')),
+    'central_domains' => [],
 
     /**
      * Tenancy bootstrappers are executed when tenancy is initialized.

@@ -2,7 +2,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { ChevronDown, CornerDownLeft, Languages, LogOut, Menu, Plus, Search, Store, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as KeyEvent, type ReactNode } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router'
-import { api, session } from '../lib/api'
+import { api, home, session } from '../lib/api'
 import { useI18n } from '../lib/i18n'
 
 export type NavItem = { to: string; label: string; icon: LucideIcon }
@@ -18,7 +18,7 @@ export function Shell({ title, userName, nav, logoutPath, banner, tools, creates
   const logout = async () => {
     await api.post(logoutPath).catch(() => undefined)
     session.clear()
-    window.location.assign('/')
+    window.location.assign(home)
   }
   const close = () => setOpen(false)
 

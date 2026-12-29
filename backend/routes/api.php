@@ -4,7 +4,6 @@ use App\Http\Controllers\Central\PlanController;
 use App\Http\Controllers\Central\PlatformAuthController;
 use App\Http\Controllers\Central\PlatformController;
 use App\Http\Controllers\Central\TenantController;
-use App\Http\Controllers\ContextController;
 use App\Http\Controllers\Tenant\AuditLogController;
 use App\Http\Controllers\Tenant\AuthController;
 use App\Http\Controllers\Tenant\BranchController;
@@ -24,17 +23,13 @@ use App\Http\Controllers\Tenant\SalesDocumentController;
 use App\Http\Controllers\Tenant\SalesInvoiceController;
 use App\Http\Controllers\Tenant\StockController;
 use App\Http\Controllers\Tenant\VoucherController;
-use App\Http\Middleware\CentralOnly;
 use App\Http\Middleware\EnsureAccountActive;
 use App\Http\Middleware\EnsureSubscriptionWritable;
 use App\Http\Middleware\ResolveTenant;
 use Illuminate\Support\Facades\Route;
 
-// Tells the React app whether this domain is the platform or a customer's business.
-Route::get('context', ContextController::class)->middleware('throttle:60,1');
-
-// ---- Super Admin (central domain only)
-Route::prefix('platform')->middleware(CentralOnly::class)->group(function () {
+// ---- Super Admin. These accounts and their tokens are in the central database.
+Route::prefix('platform')->group(function () {
     Route::post('login', [PlatformAuthController::class, 'login'])->middleware('throttle:login');
 
     Route::middleware(['auth:sanctum', EnsureAccountActive::class, 'throttle:api'])->group(function () {
@@ -55,12 +50,10 @@ Route::prefix('platform')->middleware(CentralOnly::class)->group(function () {
         Route::post('tenants/{id}/retry', [TenantController::class, 'retry']);
         Route::post('tenants/{id}/activation-link', [TenantController::class, 'activationLink']);
         Route::put('tenants/{id}/subscription', [TenantController::class, 'updateSubscription']);
-        Route::post('tenants/{id}/domains', [TenantController::class, 'addDomain']);
-        Route::post('tenants/{id}/domains/{domainId}/verify', [TenantController::class, 'verifyDomain'])->whereNumber('domainId');
     });
 });
 
-// ---- Customer business (tenant domains only)
+// ---- Customer business, chosen by the Shop ID that the app sends along
 Route::middleware(ResolveTenant::class)->group(function () {
     Route::post('login', [AuthController::class, 'login'])->middleware('throttle:login');
     Route::post('activate', [AuthController::class, 'activate'])->middleware('throttle:10,1');
@@ -210,7 +203,8 @@ Route::middleware(ResolveTenant::class)->group(function () {
             Route::post('journal/{id}/reverse', [JournalController::class, 'reverse'])->whereNumber('id');
             Route::get('cash-accounts', [JournalController::class, 'cashAccounts']);
             Route::get('reports/parties', [ReportController::class, 'parties']);
-            foreach (['profit-loss' => 'profitLoss', 'balance-sheet' => 'balanceSheet', 'trial-balance' => 'trialBalance', 'ledger' => 'ledger', 'open-invoices' => 'openInvoices', 'vat' => 'vat', 'sales' => 'sales'] as $path => $action) {
+            foreach (['profit-loss' => 'profitLoss', 'balance-sheet' => 'balanceSheet', 'trial-balance' => 'trialBalance', 'ledger' => 'ledger', 'open-invoices' => 'openInvoices', 'vat' => 'vat', 'day-book' => 'dayBook',
+                'sales' => 'sales', 'bills' => 'bills', 'purchases' => 'purchases', 'stock-movement' => 'stockMovement', 'reorder' => 'reorder', 'speed' => 'speed', 'adjustments' => 'adjustments'] as $path => $action) {
                 Route::get("reports/$path", [ReportController::class, $action]);
             }
 

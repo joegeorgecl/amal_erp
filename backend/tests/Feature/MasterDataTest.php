@@ -36,7 +36,7 @@ class MasterDataTest extends TestCase
 
     private function send(string $method, string $path, array $data = [], ?string $token = null): TestResponse
     {
-        return $this->api('alpha.localhost', $method, $path, $data, $token ?? $this->owner);
+        return $this->api('alpha', $method, $path, $data, $token ?? $this->owner);
     }
 
     private function secondCompany(): int
@@ -228,7 +228,7 @@ class MasterDataTest extends TestCase
         $this->send('GET', 'user')->assertJsonPath('subscription.limits.companies', 1);
 
         $data = ['plan_id' => $sub->plan_id, 'billing_cycle' => 'monthly', 'status' => 'active', 'expires_at' => '2030-01-01', 'custom_max_companies' => 2];
-        $this->api('admin.localhost', 'PUT', "platform/tenants/{$this->t->id}/subscription", $data, $this->adminToken())->assertOk()->assertJsonPath('limits.companies', 2);
+        $this->api(null, 'PUT', "platform/tenants/{$this->t->id}/subscription", $data, $this->adminToken())->assertOk()->assertJsonPath('limits.companies', 2);
         $this->send('POST', 'companies', $company)->assertCreated();
         $this->send('POST', 'companies', [...$company, 'name' => 'Third'])->assertJsonPath('code', 'plan_limit');
     }

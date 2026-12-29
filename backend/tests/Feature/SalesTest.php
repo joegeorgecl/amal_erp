@@ -49,7 +49,7 @@ class SalesTest extends TestCase
 
     private function send(string $method, string $path, array $data = [], ?string $token = null): TestResponse
     {
-        return $this->api('alpha.localhost', $method, $path, $data, $token ?? $this->owner);
+        return $this->api('alpha', $method, $path, $data, $token ?? $this->owner);
     }
 
     private function ids(string $path): array

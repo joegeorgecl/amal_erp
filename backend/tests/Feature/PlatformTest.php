@@ -4,18 +4,21 @@ namespace Tests\Feature;
 
 use App\Models\Central\SuperAdmin;
 use App\Models\Central\Tenant;
+use App\Models\Tenant\Company;
+use App\Models\Tenant\Product;
+use App\Models\Tenant\TaxGroup;
 use App\Services\Tenancy\TenantProvisioner;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class PlatformTest extends TestCase
 {
-    private const ADMIN = 'admin.localhost';
+    private const ADMIN = null;
 
     private function payload(array $override = []): array
     {
         return [
-            'name' => 'Green Mart', 'company_name' => 'Green Mart LLC', 'slug' => 'greenmart', 'contact_name' => 'Sara',
+            'name' => 'Green Mart', 'company_name' => 'Green Mart LLC', 'country' => 'SA', 'contact_name' => 'Sara',
             'contact_email' => 'sara@greenmart.test', 'plan_id' => $this->plan(['trial_days' => 14])->id, 'billing_cycle' => 'monthly', ...$override,
         ];
     }
@@ -28,29 +31,50 @@ class PlatformTest extends TestCase
         $database = Tenant::first()->database()->getName();
         $this->assertNotEmpty(DB::connection('central')->select('SELECT 1 FROM pg_database WHERE datname = ?', [$database]));
 
-        [, $token] = explode('#', $res->json('activation_url'));
+        $shop = $res->assertJsonPath('tenant.shop_id', 1001)->json('tenant.shop_id');
+        $this->assertStringStartsWith("/activate#$shop.", $res->json('activation_url'));
+        $this->shops['greenmart'] = $shop;
+        $token = explode('.', $res->json('activation_url'))[1];
         $activate = ['token' => $token, 'password' => self::PASSWORD, 'password_confirmation' => self::PASSWORD];
-        $this->api('greenmart.localhost', 'POST', 'activate', $activate)->assertOk();
-        $this->api('greenmart.localhost', 'POST', 'activate', $activate)->assertJsonPath('code', 'invalid_link'); // single use
+        $this->api('greenmart', 'POST', 'activate', $activate)->assertOk();
+        $this->api('greenmart', 'POST', 'activate', $activate)->assertJsonPath('code', 'invalid_link'); // single use
 
         $owner = $this->login('greenmart', 'sara@greenmart.test');
-        $this->api('greenmart.localhost', 'GET', 'companies', [], $owner)->assertOk()->assertJsonPath('data.0.name', 'Green Mart LLC');
+        $this->api('greenmart', 'GET', 'companies', [], $owner)->assertOk()->assertJsonPath('data.0.name', 'Green Mart LLC');
 
         // Once the owner is active, platform staff can no longer obtain a link into the account.
         $id = $res->json('tenant.id');
         $this->api(self::ADMIN, 'POST', "platform/tenants/$id/activation-link", [], $this->adminToken())->assertJsonPath('code', 'owner_already_active');
     }
 
+    public function test_the_country_sets_the_currency_and_vat_of_the_first_company(): void
+    {
+        $token = $this->adminToken();
+        foreach ([null, 'IN', 'XX'] as $wrong) {
+            $this->api(self::ADMIN, 'POST', 'platform/tenants', $this->payload(['country' => $wrong]), $token)->assertJsonValidationErrorFor('country');
+        }
+        foreach (['SA' => ['SAR', 15], 'AE' => ['AED', 5], 'OM' => ['OMR', 5], 'BH' => ['BHD', 10], 'KW' => ['KWD', 0], 'QA' => ['QAR', 0]] as $country => [$currency, $rate]) {
+            $id = $this->api(self::ADMIN, 'POST', 'platform/tenants', $this->payload(['country' => $country]), $token)->assertCreated()->json('tenant.id');
+            Tenant::find($id)->run(function () use ($country, $currency, $rate) {
+                $company = Company::sole();
+                $this->assertSame([$country, $currency], [$company->country_code, $company->currency]);
+                $this->assertEquals($rate, TaxGroup::max('rate'));
+                $this->assertEquals($rate, Product::where('system_key', 'delivery')->sole()->taxGroup->rate);
+            });
+        }
+    }
+
     public function test_failed_provisioning_is_recorded_and_can_be_retried(): void
     {
         $provisioner = app(TenantProvisioner::class);
         $tenant = $provisioner->register($this->payload());
+        $this->shops['greenmart'] = $tenant->shop_id;
         $real = config('tenancy.migration_parameters');
         config(['tenancy.migration_parameters' => [...$real, '--path' => [base_path('tests/fixtures/broken-migrations')]]]);
         $this->assertNull($provisioner->provision($tenant));
         $this->assertSame('failed', $tenant->fresh()->status);
         $this->assertDatabaseHas('tenant_provisioning_logs', ['tenant_id' => $tenant->id, 'operation' => 'run_migrations', 'status' => 'failed']);
-        $this->api('greenmart.localhost', 'POST', 'login', ['login' => 'x', 'password' => 'x'])->assertStatus(503);
+        $this->api('greenmart', 'POST', 'login', ['login' => 'x', 'password' => 'x'])->assertStatus(503);
 
         config(['tenancy.migration_parameters' => $real]);
         $this->api(self::ADMIN, 'POST', "platform/tenants/$tenant->id/retry", [], $this->adminToken())
@@ -62,43 +86,21 @@ class PlatformTest extends TestCase
         $tenant = $this->tenant('alpha');
         $owner = $this->ownerToken('alpha');
         $this->api(self::ADMIN, 'POST', "platform/tenants/$tenant->id/status", ['status' => 'suspended'], $this->adminToken())->assertOk();
-        $this->api('alpha.localhost', 'GET', 'companies', [], $owner)->assertForbidden()->assertJsonPath('code', 'tenant_suspended');
+        $this->api('alpha', 'GET', 'companies', [], $owner)->assertForbidden()->assertJsonPath('code', 'tenant_suspended');
         $this->api(self::ADMIN, 'POST', "platform/tenants/$tenant->id/status", ['status' => 'active'], $this->adminToken())->assertOk();
-        $this->api('alpha.localhost', 'GET', 'companies', [], $owner)->assertOk();
+        $this->api('alpha', 'GET', 'companies', [], $owner)->assertOk();
         $this->assertDatabaseHas('platform_activity_logs', ['action' => 'tenant.status_changed', 'tenant_id' => $tenant->id]);
     }
 
-    public function test_addresses_are_unique_and_reserved_names_are_refused(): void
-    {
-        $this->tenant('alpha');
-        foreach (['alpha', 'admin', 'Bad_Name', '-x'] as $slug) {
-            $this->api(self::ADMIN, 'POST', 'platform/tenants', $this->payload(['slug' => $slug, 'plan_id' => 1]), $this->adminToken())->assertJsonValidationErrorFor('slug');
-        }
-    }
-
-    public function test_a_custom_domain_works_only_after_verification(): void
-    {
-        $tenant = $this->tenant('alpha');
-        $this->api(self::ADMIN, 'POST', "platform/tenants/$tenant->id/domains", ['domain' => 'pos.alpha-shop.com'], $this->adminToken())->assertCreated();
-        $this->api('pos.alpha-shop.com', 'POST', 'login', ['login' => 'x', 'password' => 'x'])->assertNotFound();
-        $tenant->domains()->where('domain', 'pos.alpha-shop.com')->update(['verification_status' => 'verified']);
-        $this->api('pos.alpha-shop.com', 'POST', 'login', ['login' => 'owner@alpha.test', 'password' => self::PASSWORD])->assertOk();
-    }
-
-    public function test_certificates_are_only_allowed_for_our_addresses(): void
-    {
-        $this->tenant('alpha');
-        foreach (['admin.localhost' => 200, 'alpha.localhost' => 200, 'ALPHA.localhost' => 200, 'other.localhost' => 404, '' => 404] as $domain => $status) {
-            $this->get("http://127.0.0.1/tls-check?domain=$domain")->assertStatus($status);
-        }
-    }
-
-    public function test_platform_api_needs_an_active_super_admin_on_the_central_domain(): void
+    public function test_platform_api_needs_an_active_super_admin(): void
     {
         $this->tenant('alpha');
         $this->api(self::ADMIN, 'GET', 'platform/tenants')->assertUnauthorized();
-        $this->api('alpha.localhost', 'GET', 'platform/tenants', [], $this->adminToken())->assertNotFound();
-        $this->api(self::ADMIN, 'GET', 'platform/tenants', [], $this->ownerToken('alpha'))->assertUnauthorized();
+        $owner = $this->ownerToken('alpha');
+        $this->api(self::ADMIN, 'GET', 'platform/tenants', [], $owner)->assertUnauthorized();
+        $this->api('alpha', 'GET', 'platform/tenants', [], $owner)->assertUnauthorized();
+        $this->api('alpha', 'GET', 'companies', [], $this->adminToken())->assertUnauthorized();
+        $this->api(self::ADMIN, 'GET', 'platform/tenants?search='.$this->shops['alpha'], [], $this->adminToken())->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.shop_id', $this->shops['alpha']);
         $this->api(self::ADMIN, 'GET', 'platform/dashboard', [], $this->adminToken())->assertOk()->assertJsonPath('monthly_revenue.SAR', '100.00');
 
         $token = $this->adminToken();
@@ -110,8 +112,8 @@ class PlatformTest extends TestCase
     {
         $this->tenant('alpha');
         for ($i = 0; $i < 5; $i++) {
-            $this->api('alpha.localhost', 'POST', 'login', ['login' => 'owner@alpha.test', 'password' => 'wrong'])->assertUnprocessable();
+            $this->api('alpha', 'POST', 'login', ['login' => 'owner@alpha.test', 'password' => 'wrong'])->assertUnprocessable();
         }
-        $this->api('alpha.localhost', 'POST', 'login', ['login' => 'owner@alpha.test', 'password' => self::PASSWORD])->assertTooManyRequests();
+        $this->api('alpha', 'POST', 'login', ['login' => 'owner@alpha.test', 'password' => self::PASSWORD])->assertTooManyRequests();
     }
 }

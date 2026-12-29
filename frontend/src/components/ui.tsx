@@ -145,8 +145,9 @@ export function Pager({ page, last, onPage }: { page: number; last: number; onPa
   )
 }
 
-/** Shows a single-use link once, for passing on by a private channel. */
-export function LinkSheet({ url, onClose, who }: { url: string | null; onClose: () => void; who: string }) {
+/** Shows a single-use link once, for passing on by a private channel. The server sends only the path: the address is the one in use now. */
+export function LinkSheet({ url: path, onClose, who }: { url: string | null; onClose: () => void; who: string }) {
+  const url = path && new URL(path, window.location.origin).href
   const [copied, setCopied] = useState(false)
   const field = useRef<HTMLInputElement>(null)
   const close = () => { setCopied(false); onClose() }

@@ -8,8 +8,8 @@ set "PG=%~dp0tools\postgres\node_modules\@embedded-postgres\windows-x64\native\b
 netstat -ano | findstr /C:"127.0.0.1:8010 " | findstr LISTENING >nul || start "POS API - keep this window open" /D "%~dp0backend" cmd /k php artisan serve --host=127.0.0.1 --port=8010
 netstat -ano | findstr /C:"127.0.0.1:5173 " | findstr LISTENING >nul || start "POS Web - keep this window open" /D "%~dp0frontend" cmd /k npm run dev
 echo.
-echo Super Admin:  http://admin.localhost:5173
-echo Customers:    http://NAME.localhost:5173
+echo Shops:        http://localhost:5173
+echo Super Admin:  http://localhost:5173/admin
 echo.
 echo Keep the "POS API" and "POS Web" windows open while you use the app. You can minimise them.
 echo To stop: close those two windows, then run stop.cmd

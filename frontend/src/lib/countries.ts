@@ -1,4 +1,6 @@
 export const countries = [['SA', 'Saudi Arabia'], ['AE', 'United Arab Emirates'], ['BH', 'Bahrain'], ['KW', 'Kuwait'], ['OM', 'Oman'], ['QA', 'Qatar'], ['IN', 'India']].map(([value, label]) => ({ value, label }))
+/** For new customers. India is left out until GST is built. */
+export const launchCountries = [['SA', 'Saudi Arabia (SAR, VAT 15%)'], ['AE', 'United Arab Emirates (AED, VAT 5%)'], ['OM', 'Oman (OMR, VAT 5%)'], ['BH', 'Bahrain (BHD, VAT 10%)'], ['KW', 'Kuwait (KWD, no VAT)'], ['QA', 'Qatar (QAR, no VAT)']].map(([value, label]) => ({ value, label }))
 export const currencies = ['SAR', 'AED', 'BHD', 'KWD', 'OMR', 'QAR', 'INR'].map((c) => ({ value: c, label: c }))
 
 export function money(currency: string, value: string | number | null | undefined) {
