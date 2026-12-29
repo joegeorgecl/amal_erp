@@ -7,7 +7,7 @@ import { pieces, SerialFields, SerialList } from '../../components/Serials'
 import { api, readError, session } from '../../lib/api'
 import { amount, decimalsOf, plain } from '../../lib/countries'
 import { useI18n } from '../../lib/i18n'
-import { belowMinimum, calculate, discountAmount, rounding, scale, unscale } from './cart'
+import { belowMinimum, calculate, discountAmount, lowest, rounding, scale, unscale } from './cart'
 import { Payment } from './Payment'
 import { MenuLink } from './MenuLink'
 import { PrintButton, Receipt } from './Receipt'
@@ -44,7 +44,10 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
   const name = (r: { name: string; name_ar: string | null }) => (lang === 'ar' && r.name_ar) || r.name
 
   const units = useMemo(() => new Map(catalog?.products.flatMap((p) => p.units.map((u) => [u.id, { product: p, unit: u }] as const))), [catalog])
-  const price = (u: PosUnit) => (cart.customer?.price_level === 'wholesale' && u.wholesale_price) || u.price
+  const usual = (u: PosUnit) => (cart.customer?.price_level === 'wholesale' && u.wholesale_price) || u.price
+  const price = (u: PosUnit) => lowest(usual(u), u.special_price)
+  /** The usual price, only while a special price is lower. */
+  const was = (u: PosUnit) => (price(u) === usual(u) ? null : amount(currency, usual(u)))
   const rows = cart.lines.flatMap((line, index) => { const found = units.get(line.unit); return found ? [{ line, index, ...found }] : [] })
   const calcLines = rows.map(({ line, product, unit }) => {
     const gross = calculate([{ price: price(unit), quantity: line.quantity, discount: '0', rate: '0', includesTax: true }], '0', places).total
@@ -176,7 +179,7 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
             ))}
           </div>
           <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-2 gap-2 overflow-y-auto lg:grid-cols-3 xl:grid-cols-4">
-            {shown.map((tile) => <ProductCard key={tile.key} tile={tile} name={name(tile.products.length > 1 ? tile.family! : tile.products[0])} price={(p) => amount(currency, price(p.units[0]))} onAdd={() => pick(tile)} />)}
+            {shown.map((tile) => <ProductCard key={tile.key} tile={tile} name={name(tile.products.length > 1 ? tile.family! : tile.products[0])} price={(p) => amount(currency, price(p.units[0]))} was={(p) => was(p.units[0])} onAdd={() => pick(tile)} />)}
             {catalog && !shown.length && <p className="col-span-full py-12 text-center text-sm text-slate-500">{t(catalog.products.length ? 'No product matches.' : 'No products yet. Add them under Masters.')}</p>}
           </div>
         </section>
@@ -196,6 +199,7 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
               return (
                 <li key={line.unit} className="space-y-2 border-b border-slate-100 p-3 text-sm">
                   <div className="flex items-start justify-between gap-2"><span className="font-medium">{name(product)}</span><span dir="ltr" className="font-semibold">{money(totals.lines[i].gross - scale(calcLines[i].discount, places))}</span></div>
+                  {was(unit) && <p className="text-xs text-rose-700">{t('Special price')} <span dir="ltr">{amount(currency, price(unit))} <s className="text-slate-400">{was(unit)}</s></span></p>}
                   <SerialList serials={line.serials} />
                   <div className="flex items-center gap-1.5">
                     {product.tracks_serials ? <><Button className={`h-9! min-w-0 flex-1 ${numbered(rows[i]) ? '' : 'border-red-300! text-red-600!'}`} onClick={() => setNumbering(unit)}><ScanBarcode size={16} /> {t('Serial numbers')}</Button><span className="px-1 whitespace-nowrap text-slate-600">{plain(line.quantity)} {name(unit)}</span></> : <>
@@ -242,7 +246,7 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
       {dialog === 'hold' && <HoldBill cart={cart} onClose={() => setDialog(null)} onHeld={() => { setCart(empty); setDialog(null) }} />}
       {dialog === 'held' && <HeldBills blocked={rows.length > 0} onClose={() => setDialog(null)} onResume={(c) => { setCart(c); setDialog(null) }} />}
       {dialog === 'close' && <CloseShift shift={shift} unfinished={rows.length > 0 || !!pending} onClose={() => setDialog(null)} onClosed={(s) => { localStorage.removeItem(store); onClosed(s) }} />}
-      {sizes?.family && <SizePicker family={sizes.family} title={name(sizes.family)} products={sizes.products} price={(p) => amount(currency, price(p.units[0]))} onClose={() => setSizes(null)} onPick={(p) => { add(p.units[0]); setSizes(null) }} />}
+      {sizes?.family && <SizePicker family={sizes.family} title={name(sizes.family)} products={sizes.products} price={(p) => amount(currency, price(p.units[0]))} was={(p) => was(p.units[0])} onClose={() => setSizes(null)} onPick={(p) => { add(p.units[0]); setSizes(null) }} />}
       {numbering && units.get(numbering.id) && <SerialPicker title={name(units.get(numbering.id)!.product)} branchId={shift.branch.id} productId={units.get(numbering.id)!.product.id} unit={numbering} start={cart.lines.find((l) => l.unit === numbering.id)?.serials}
         onClose={() => setNumbering(null)} onSave={(serials) => { setSerials(numbering, serials); setNumbering(null) }} />}
       {done && (
@@ -270,11 +274,12 @@ function SerialPicker({ title, branchId, productId, unit, start = [], onSave, on
 }
 
 type Tile = { key: string; family?: PosFamily; products: PosProduct[] }
-function ProductCard({ tile, name, price: priceOf, onAdd }: { tile: Tile; name: string; price: (p: PosProduct) => string; onAdd: () => void }) {
+function ProductCard({ tile, name, price: priceOf, was: wasOf, onAdd }: { tile: Tile; name: string; price: (p: PosProduct) => string; was: (p: PosProduct) => string | null; onAdd: () => void }) {
   const { t } = useI18n()
   const many = tile.products.length > 1
-  const cheapest = tile.products.reduce((a, b) => (Number(b.units[0].price) < Number(a.units[0].price) ? b : a))
+  const cheapest = tile.products.reduce((a, b) => (Number(lowest(b.units[0].price, b.units[0].special_price)) < Number(lowest(a.units[0].price, a.units[0].special_price)) ? b : a))
   const price = priceOf(cheapest)
+  const was = wasOf(cheapest)
   const from = tile.products.some((p) => priceOf(p) !== price)
   const counts = tile.products.flatMap((p) => (p.stock === null ? [] : [p.stock]))
   const stock = counts.length ? Math.round(counts.reduce((a, b) => a + b, 0) * 1000) / 1000 : null
@@ -282,7 +287,7 @@ function ProductCard({ tile, name, price: priceOf, onAdd }: { tile: Tile; name: 
   return (
     <button type="button" onClick={onAdd} className="flex h-24 flex-col justify-between rounded-lg border border-slate-200 p-3 text-start hover:border-brand hover:bg-brand-soft focus-visible:ring-2 focus-visible:ring-brand/50 focus-visible:outline-none">
       <span className="flex w-full items-start justify-between gap-1"><span className="line-clamp-2 text-sm font-medium">{name}</span>{many && <span className="shrink-0 rounded bg-brand-soft px-1.5 text-xs text-brand">{tile.products.length} {t('kinds')}</span>}</span>
-      <span className="flex w-full items-baseline justify-between gap-1"><span className="font-bold text-brand">{from && <span className="text-xs font-normal">{t('from')} </span>}<bdi dir="ltr">{price}</bdi></span>{stock !== null && <span className={`text-xs ${out ? 'font-medium text-red-600' : 'text-slate-500'}`}>{out ? t('Out of stock') : stock}</span>}</span>
+      <span className="flex w-full items-baseline justify-between gap-1"><span className="font-bold text-brand">{from && <span className="text-xs font-normal">{t('from')} </span>}<bdi dir="ltr" className={was ? 'text-rose-700' : ''}>{price}{was && <s className="ms-1 text-xs font-normal text-slate-400">{was}</s>}</bdi></span>{stock !== null && <span className={`text-xs ${out ? 'font-medium text-red-600' : 'text-slate-500'}`}>{out ? t('Out of stock') : stock}</span>}</span>
     </button>
   )
 }

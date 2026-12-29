@@ -49,6 +49,9 @@ export function calculate(lines: CalcLine[], billDiscount: string, places: numbe
   return out
 }
 
+/** Today's special price, when it is lower than what this customer usually pays. The same rule as SaleService::unitPrice(). */
+export const lowest = (usual: string, special: string | null | undefined) => (special && scale(special, 3) < scale(usual, 3) ? special : usual)
+
 /** What is added to a total to reach an amount that can be paid in coins. The same rule as SaleCalculator::rounding(). */
 export type RoundOff = { round_to?: string; round_mode?: string }
 export function rounding(total: bigint, { round_to = '0', round_mode }: RoundOff, places: number): bigint {

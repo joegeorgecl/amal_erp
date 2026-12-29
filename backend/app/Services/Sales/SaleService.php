@@ -15,6 +15,7 @@ use App\Models\Tenant\SaleReturn;
 use App\Models\Tenant\SaleReturnLine;
 use App\Models\Tenant\SalesDocument;
 use App\Models\Tenant\Shift;
+use App\Models\Tenant\SpecialPrice;
 use App\Models\Tenant\User;
 use App\Services\Accounting\PostingService;
 use App\Services\Accounting\VoucherService;
@@ -68,7 +69,7 @@ class SaleService
 
             $customer = $this->customer($company->id, $data['customer_id'] ?? null);
             if ($shift) {
-                $units = $this->units($company->id, array_column($data['lines'], 'product_unit_id'));
+                $units = $this->units($branch, array_column($data['lines'], 'product_unit_id'));
                 foreach ($data['lines'] as &$line) {
                     $line['price'] = $this->unitPrice($units[$line['product_unit_id']], $customer);
                 }
@@ -233,7 +234,7 @@ class SaleService
     public function priced(User $user, Branch $branch, Customer $customer, array $data, bool $mayDiscount, ?SalesDocument $agreed = null): array
     {
         $places = PostingService::decimals($branch->company->currency);
-        $units = $this->units($branch->company_id, array_column($data['lines'], 'product_unit_id'));
+        $units = $this->units($branch, array_column($data['lines'], 'product_unit_id'));
         $data['lines'] = array_map(fn ($l) => [...$l, 'price' => $l['unit_price']], $data['lines']);
         if (! $mayDiscount) {
             $this->checkPromised($units, $customer, $data, $agreed, $places);
@@ -257,7 +258,7 @@ class SaleService
             if ($unit->min_price === null) {
                 continue;
             }
-            // The usual price is always fine, also a wholesale price that is lower than the limit.
+            // The usual price is always fine, also a wholesale or special price that is lower than the limit.
             $usual = $this->unitPrice($unit, $customer);
             $lowest = bccomp($usual, $unit->min_price, 3) < 0 ? $usual : $unit->min_price;
             $paid = $bill['lines'][$i]['gross'] - $bill['lines'][$i]['discount'];
@@ -522,13 +523,15 @@ class SaleService
         return $customer ?? throw new ApiException('invalid_customer', 'This customer cannot be used.');
     }
 
-    private function units(int $companyId, array $ids): Collection
+    private function units(Branch $branch, array $ids): Collection
     {
-        $units = ProductUnit::with(['product.taxGroup', 'unit'])->where('company_id', $companyId)->whereIn('id', $ids)->get()->keyBy('id');
+        $units = ProductUnit::with(['product.taxGroup', 'unit'])->where('company_id', $branch->company_id)->whereIn('id', $ids)->get()->keyBy('id');
+        $special = SpecialPrice::today($branch, $ids);
         foreach ($ids as $id) {
             if (! isset($units[$id]) || ! $units[$id]->product->is_active) {
                 throw new ApiException('product_unavailable', isset($units[$id]) ? "\"{$units[$id]->product->name}\" is no longer sold." : 'A product on this bill is no longer sold.');
             }
+            $units[$id]->special = $special[$id] ?? null;
         }
 
         return $units;
@@ -562,7 +565,9 @@ class SaleService
 
     private function unitPrice(ProductUnit $unit, Customer $customer): string
     {
-        return $customer->price_level === 'wholesale' && $unit->wholesale_price !== null ? $unit->wholesale_price : $unit->selling_price;
+        $usual = $customer->price_level === 'wholesale' && $unit->wholesale_price !== null ? $unit->wholesale_price : $unit->selling_price;
+
+        return $unit->special !== null && bccomp($unit->special, $usual, 3) < 0 ? $unit->special : $usual;
     }
 
     /** @return array{array<string, int>, int, int} amounts kept per method, cash handed over, change */

@@ -1,6 +1,6 @@
 /** Only on invoices, not on receipts of the till. */
 export type BankDetails = { bank_name?: string | null; bank_account_name?: string | null; bank_account_number?: string | null; bank_iban?: string | null; bank_swift?: string | null }
-export type PosUnit = { id: number; name: string; name_ar: string | null; factor: number; decimals: boolean; price: string; wholesale_price: string | null; min_price: string | null; barcode: string | null }
+export type PosUnit = { id: number; name: string; name_ar: string | null; factor: number; decimals: boolean; price: string; wholesale_price: string | null; min_price: string | null; special_price: string | null; barcode: string | null }
 export type PosProduct = { id: number; sku: string; name: string; name_ar: string | null; category_id: number; family_id: number | null; variant: string[] | null; includes_tax: boolean; tracks_serials: boolean; tax_rate: string; stock: number | null; units: PosUnit[] }
 export type PosCustomer = { id: number; name: string; name_ar: string | null; price_level: string; credit_limit: string | null; code?: string; mobile?: string | null }
 export type PosFamily = { id: number; name: string; name_ar: string | null; options: { name: string; values: string[] }[] }

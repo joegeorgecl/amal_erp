@@ -11,6 +11,7 @@ use App\Models\Tenant\HeldBill;
 use App\Models\Tenant\Product;
 use App\Models\Tenant\ProductFamily;
 use App\Models\Tenant\Shift;
+use App\Models\Tenant\SpecialPrice;
 use App\Models\Tenant\User;
 use App\Services\Access\AccessControl;
 use App\Services\Access\Scope;
@@ -96,6 +97,7 @@ class PosController extends Controller
         $shift = $this->requireShift($request);
         $stock = DB::table('stock_balances')->where('branch_id', $shift->branch_id)->pluck('quantity', 'product_id');
         $expired = app(BatchService::class)->expired(Branch::with('company')->find($shift->branch_id));
+        $special = SpecialPrice::today($shift->branch);
 
         return response()->json([
             'company' => $shift->branch->company->only('round_to', 'round_mode'),
@@ -110,7 +112,7 @@ class PosController extends Controller
                     'tax_rate' => (string) $p->taxGroup->getRawOriginal('rate'), 'stock' => $p->type === 'stock' ? (float) bcsub($stock[$p->id] ?? '0', $expired[$p->id] ?? '0', 6) : null,
                     'units' => $p->units->map(fn ($u) => [
                         'id' => $u->id, 'name' => $u->unit->name, 'name_ar' => $u->unit->name_ar, 'factor' => $u->factor, 'decimals' => $u->unit->allows_decimals,
-                        'price' => $u->selling_price, 'wholesale_price' => $u->wholesale_price, 'min_price' => $u->min_price, 'barcode' => $u->barcode,
+                        'price' => $u->selling_price, 'wholesale_price' => $u->wholesale_price, 'min_price' => $u->min_price, 'special_price' => $special[$u->id] ?? null, 'barcode' => $u->barcode,
                     ]),
                 ]),
         ]);

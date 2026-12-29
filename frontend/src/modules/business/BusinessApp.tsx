@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Inbox, ScanBarcode, ArrowLeftRight, BadgePercent, CalendarClock, BellRing, CalendarDays, Coins, Gauge, History, ShoppingCart, TriangleAlert, Banknote, BarChart3, CircleDollarSign, HandCoins, Landmark, NotebookPen, Percent, PieChart, Receipt as ReceiptIcon, TrendingUp, UserRoundMinus, UserRoundPlus, Wallet, BookOpen, Box, Building, Calculator, ClipboardList, Clock, Barcode, Contact, Database, FileMinus, FileQuestion, Hash, LayoutDashboard, MonitorSmartphone, Package, PackageCheck, PackageX, FileText, ReceiptText, Ruler, Scale, ScrollText, Settings, ShieldCheck, ShoppingBag, SlidersHorizontal, Store, Tag, Tags, Truck, Undo2, Users, Shirt, LockKeyhole } from 'lucide-react'
+import { Inbox, ScanBarcode, ArrowLeftRight, BadgePercent, CalendarClock, BellRing, CalendarDays, Coins, Gauge, History, ShoppingCart, TriangleAlert, Banknote, BarChart3, CircleDollarSign, HandCoins, Landmark, NotebookPen, Percent, PieChart, Receipt as ReceiptIcon, TrendingUp, UserRoundMinus, UserRoundPlus, Wallet, BookOpen, Box, Building, Calculator, ClipboardList, Clock, Barcode, Contact, Database, FileMinus, FileQuestion, Hash, LayoutDashboard, MonitorSmartphone, Package, PackageCheck, PackageX, FileText, ReceiptText, Ruler, Scale, ScrollText, Settings, ShieldCheck, ShoppingBag, SlidersHorizontal, Store, Tag, Tags, Truck, Undo2, Users, Shirt, LockKeyhole, TicketPercent } from 'lucide-react'
 import { useState, type ReactElement } from 'react'
 import { Navigate, Route, Routes } from 'react-router'
 import { Shell, type NavItem } from '../../components/Shell'
@@ -35,6 +35,7 @@ import { NewStockRequest, RequestsWaiting, StockRequestPage, StockRequests } fro
 import { SalesReturns, Shifts, Stock } from './Sales'
 import { Deliveries, DeliveryPage, SalesDocumentPage, SalesDocuments } from './SalesDocuments'
 import { SalesFormPage } from './SalesForm'
+import { SpecialPriceForm, SpecialPricePage, SpecialPrices } from './SpecialPrices'
 import { StartFrom } from './StartFrom'
 import { BillProfit, CashBook, DamageReport, DayBook, FastSlow, PurchaseReport, Reorder, StockMovement } from './TradeReports'
 import { ReturnPage, SalePage, SalesList } from './SalesInvoices'
@@ -152,6 +153,7 @@ function Workspace({ name, companies }: { name: string; companies: Company[] }) 
     { label: 'Masters', icon: Database, pages: [
       { to: '/products', label: 'Products', icon: Box, show: can('products.view'), element: <Products /> },
       { to: '/variants', label: 'Sizes & Colours', icon: Shirt, show: can('products.view') && !counterOnly, element: <Variants />, create: can('products.manage') && <VariantForm />, detail: <VariantPage /> },
+      { to: '/special-prices', label: 'Special Prices', icon: TicketPercent, show: can('products.view') && !counterOnly, element: <SpecialPrices />, create: here('products.manage') && <SpecialPriceForm />, detail: <SpecialPricePage /> },
       { to: '/barcode-labels', label: 'Barcode Labels', icon: Barcode, show: can('products.view') && !counterOnly, element: <Labels /> },
       { to: '/categories', label: 'Categories', icon: Tags, show: can('products.view'), element: <Categories /> },
       { to: '/brands', label: 'Brands', icon: Tag, show: can('products.view'), element: <Brands /> },

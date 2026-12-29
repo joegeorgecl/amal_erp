@@ -23,6 +23,7 @@ use App\Http\Controllers\Tenant\SaleController;
 use App\Http\Controllers\Tenant\SalesDocumentController;
 use App\Http\Controllers\Tenant\SalesInvoiceController;
 use App\Http\Controllers\Tenant\SerialController;
+use App\Http\Controllers\Tenant\SpecialPriceController;
 use App\Http\Controllers\Tenant\StockController;
 use App\Http\Controllers\Tenant\StockRequestController;
 use App\Http\Controllers\Tenant\VoucherController;
@@ -153,6 +154,12 @@ Route::middleware(ResolveTenant::class)->group(function () {
             Route::post('products/barcodes', [Masters\ProductController::class, 'barcodes']);
             Route::get('product-families/{id}', [Masters\ProductFamilyController::class, 'show'])->whereNumber('id');
             Route::post('products/import', [Masters\ProductController::class, 'import']);
+
+            Route::get('special-prices', [SpecialPriceController::class, 'index']);
+            Route::post('special-prices', [SpecialPriceController::class, 'store']);
+            Route::get('special-prices/products', [SpecialPriceController::class, 'products']);
+            Route::get('special-prices/{id}', [SpecialPriceController::class, 'show'])->whereNumber('id');
+            Route::put('special-prices/{id}', [SpecialPriceController::class, 'update'])->whereNumber('id');
 
             Route::get('stock', [StockController::class, 'index']);
             Route::post('stock/adjust', [StockController::class, 'adjust']);

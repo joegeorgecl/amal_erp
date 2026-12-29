@@ -8,6 +8,7 @@ use App\Models\Tenant\JournalEntry;
 use App\Models\Tenant\Role;
 use App\Models\Tenant\User;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
@@ -578,5 +579,87 @@ class SalesTest extends TestCase
         $this->send('GET', "sales/$id")->assertJsonPath('due', '0.000');
         $this->assertBalances(['Accounts Receivable' => 0, 'Rounding Differences' => 0]);
         $this->assertEquals(-0.45, (float) $this->send('GET', "sale-returns/{$last['id']}")->json('rounding'));
+    }
+
+    /** Special prices from $from until $to days from today. */
+    private function offer(array $prices, int $from = 0, int $to = 5, array $more = [], ?int $id = null, ?string $token = null): TestResponse
+    {
+        $day = fn (int $n) => Carbon::parse($this->t->run(fn () => Company::first()->today()))->addDays($n)->toDateString();
+
+        return $this->send($id ? 'PUT' : 'POST', 'special-prices'.($id ? "/$id" : ''), [
+            'company_id' => $this->company, 'name' => 'Offer', 'starts_on' => $day($from), 'ends_on' => $day($to), 'is_active' => true,
+            'lines' => array_map(fn ($unit, $price) => ['product_unit_id' => $unit, 'price' => $price], array_keys($prices), $prices), ...$more,
+        ], $token);
+    }
+
+    public function test_special_prices_start_and_end_by_themselves(): void
+    {
+        $this->stock('100', '0.50')->assertCreated();
+        $shift = $this->shift();
+        $price = fn () => collect($this->send('GET', 'pos/catalog')->json('products'))->firstWhere('id', $this->product)['units'][0]['special_price'];
+
+        // It has to be a lower price for a unit of this company
+        $this->offer([$this->piece => '1.15'])->assertStatus(422)->assertJsonValidationErrors('lines.0.price');
+        $this->offer([999999 => '1'])->assertStatus(422);
+        $this->offer([$this->piece => '0.90'], 3, 1)->assertStatus(422)->assertJsonValidationErrors('ends_on');
+
+        // Not yet: it starts in two days
+        $id = $this->offer([$this->piece => '0.92'], 2, 4)->assertCreated()->json('id');
+        $this->send('GET', "special-prices?company_id=$this->company&status=upcoming")->assertJsonCount(1, 'data')->assertJsonPath('data.0.status', 'upcoming');
+        $this->assertNull($price());
+        $this->sell($shift, [[$this->piece, '1']], '1.15', ['cash' => '1.15'])->assertCreated();
+
+        // Running: the till gets it without anybody typing a price, and the old total is refused
+        $this->offer([$this->piece => '0.92'], 0, 4, [], $id)->assertOk();
+        $this->assertSame('0.920', $price());
+        $this->sell($shift, [[$this->piece, '1']], '1.15', ['cash' => '1.15'])->assertConflict();
+        $this->sell($shift, [[$this->piece, '2'], [$this->carton, '1']], '24.84', ['cash' => '24.84'])->assertCreated()->assertJsonPath('lines.0.unit_price', '0.920')->assertJsonPath('lines.1.unit_price', '23.000');
+
+        // Two at once: the lower one counts. A wholesale price that is lower still stays.
+        $second = $this->offer([$this->piece => '1.05'])->assertCreated()->json('id');
+        $this->assertSame('0.920', $price());
+        $shop = $this->send('POST', 'customers', ['company_id' => $this->company, 'name' => 'Shop', 'type' => 'B2C', 'price_level' => 'wholesale', 'credit_limit' => '100'])->assertCreated()->json('id');
+        $this->offer([$this->piece => '0.92'], 0, 4, ['is_active' => false], $id)->assertOk();
+        $this->sell($shift, [[$this->piece, '1']], '1.00', ['cash' => '1'], ['customer_id' => $shop])->assertCreated();
+        $this->sell($shift, [[$this->piece, '1']], '1.05', ['cash' => '1.05'])->assertCreated();
+        $this->send('GET', "special-prices/$id")->assertOk()->assertJsonPath('status', 'stopped')->assertJsonPath('lines.0.usual', '1.150');
+
+        // Over after its last day
+        $this->travel(6)->days();
+        $this->owner = $this->ownerToken('alpha');
+        $this->assertNull($price());
+        $this->send('GET', "special-prices?company_id=$this->company&status=ended&search=water")->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $second);
+        $this->sell($shift, [[$this->piece, '1']], '1.15', ['cash' => '1.15'])->assertCreated();
+    }
+
+    public function test_special_prices_follow_the_branch_the_lowest_price_and_the_role(): void
+    {
+        $this->stock('100', '0.50')->assertCreated();
+        $other = $this->send('POST', 'branches', ['company_id' => $this->company, 'code' => 'B2', 'name' => 'Second'])->assertCreated()->json('id');
+        $customer = $this->send('POST', 'customers', ['company_id' => $this->company, 'name' => 'Hotel', 'type' => 'B2C', 'price_level' => 'retail', 'credit_limit' => '100'])->assertCreated()->json('id');
+        $this->t->run(fn () => DB::table('product_units')->where('id', $this->piece)->update(['min_price' => '1.10']));
+        $seller = $this->staff('seller', 'Sales Executive');
+
+        // Only in the other branch, so not here
+        $id = $this->offer([$this->piece => '0.92'], 0, 5, ['branch_id' => $other])->assertCreated()->json('id');
+        $this->send('GET', "sales-invoices/products?branch_id=$this->branch&search=Water")->assertJsonPath('data.0.units.0.special_price', null);
+        $this->send('GET', "sales-invoices/products?branch_id=$other&search=Water")->assertJsonPath('data.0.units.0.special_price', '0.920');
+        $this->invoice($customer, [[$this->piece, '1', '0.92']], '0.92', [], $seller)->assertForbidden();
+
+        // In every branch: staff may use it although it is below the lowest price, but give no more off
+        $this->offer([$this->piece => '0.92'], 0, 5, [], $id)->assertOk();
+        $this->invoice($customer, [[$this->piece, '1', '0.92']], '0.92', [], $seller)->assertCreated();
+        $this->invoice($customer, [[$this->piece, '1', '0.91']], '0.91', [], $seller)->assertForbidden();
+
+        // Staff can look, but only who manages products decides. A whole category can be put on a list, without the delivery charge.
+        $this->send('GET', "special-prices/$id", [], $seller)->assertOk()->assertJsonPath('can_manage', false);
+        $this->offer([$this->piece => '0.80'], 0, 5, [], $id, $seller)->assertForbidden();
+        $this->offer([$this->piece => '0.80'], 0, 5, [], null, $seller)->assertForbidden();
+        $category = $this->ids('categories')['General'];
+        $this->send('GET', "special-prices/products?company_id=$this->company&category_id=$category")->assertOk()->assertJsonCount(1, 'data')->assertJsonCount(2, 'data.0.units');
+
+        // A unit taken off the product goes from the list too
+        $this->t->run(fn () => DB::table('product_units')->where('id', $this->piece)->delete());
+        $this->send('GET', "special-prices/$id")->assertOk()->assertJsonCount(0, 'lines');
     }
 }

@@ -11,6 +11,9 @@ class ProductUnit extends Model
 
     protected $casts = ['is_base' => 'boolean', 'factor' => 'float', 'selling_price' => 'decimal:3', 'wholesale_price' => 'decimal:3', 'min_price' => 'decimal:3'];
 
+    /** Today's special price in the branch that sells. Only set while a sale is worked out. */
+    public ?string $special = null;
+
     public function product(): BelongsTo
     {
         return $this->belongsTo(Product::class);
