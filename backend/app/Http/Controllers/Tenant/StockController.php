@@ -11,6 +11,7 @@ use App\Models\Tenant\StockTransfer;
 use App\Services\Access\AccessControl;
 use App\Services\Accounting\TradeReports;
 use App\Services\Inventory\BatchService;
+use App\Services\Inventory\SerialService;
 use App\Services\Inventory\StockDocumentService;
 use App\Services\Inventory\StockService;
 use Illuminate\Database\Eloquent\Builder;
@@ -61,7 +62,7 @@ class StockController extends DocumentController
 
         return response()->json([
             ...$query->paginate(20)->through(fn (Product $p) => [
-                ...$p->only('id', 'sku', 'name', 'name_ar', 'cost_price', 'reorder_level', 'tracks_expiry'), 'unit' => $p->units->first()?->unit->name,
+                ...$p->only('id', 'sku', 'name', 'name_ar', 'cost_price', 'reorder_level', 'tracks_expiry', 'tracks_serials'), 'unit' => $p->units->first()?->unit->name,
                 'quantity' => (float) $p->stock_quantity, 'value' => $p->stock_value,
             ])->toArray(),
             'can_adjust' => $branch && $this->can($request->user(), 'inventory.adjust', $branch),
@@ -140,7 +141,7 @@ class StockController extends DocumentController
         $batches = $this->stock->batches->held($branch->id, $rows->where('tracks_expiry', true)->pluck('id')->all())->groupBy('product_id');
 
         return response()->json(['data' => $rows->map(fn (Product $p) => [
-            ...$p->only('id', 'sku', 'name', 'name_ar', 'cost_price', 'tracks_expiry'), 'batches' => ($batches[$p->id] ?? collect())->map(fn ($b) => ['id' => $b->batch_id, 'number' => $b->number, 'expiry_date' => $b->expiry_date, 'quantity' => (float) $b->quantity]), 'tax_rate' => $p->taxGroup->rate, 'stock' => (float) ($held[$p->id] ?? 0),
+            ...$p->only('id', 'sku', 'name', 'name_ar', 'cost_price', 'tracks_expiry', 'tracks_serials'), 'batches' => ($batches[$p->id] ?? collect())->map(fn ($b) => ['id' => $b->batch_id, 'number' => $b->number, 'expiry_date' => $b->expiry_date, 'quantity' => (float) $b->quantity]), 'tax_rate' => $p->taxGroup->rate, 'stock' => (float) ($held[$p->id] ?? 0),
             'units' => $p->units->map(fn ($u) => [...$u->only('id', 'factor', 'barcode', 'is_base'), 'name' => $u->unit->name, 'allows_decimals' => $u->unit->allows_decimals]),
         ])]);
     }
@@ -191,10 +192,11 @@ class StockController extends DocumentController
     public function adjustment(Request $request, int $id): JsonResponse
     {
         $a = $this->document($request, StockAdjustment::class, $id, 'inventory.view');
+        $serials = SerialService::of('stock_adjustment', $a->id);
 
         return response()->json([
             ...$a->only('id', 'number', 'created_at', 'type', 'value', 'note'), 'branch' => $a->branch->name, 'user' => $a->user->name,
-            'lines' => $a->lines->map(fn ($l) => [...$l->only('id', 'name', 'unit_name', 'value'), 'before' => (float) $l->before, 'after' => (float) $l->after]),
+            'lines' => $a->lines->map(fn ($l) => [...$l->only('id', 'name', 'unit_name', 'value'), 'before' => (float) $l->before, 'after' => (float) $l->after, 'serials' => $serials[$l->product_id] ?? []]),
         ]);
     }
 
@@ -205,9 +207,9 @@ class StockController extends DocumentController
         $data = $this->strings($request->validate([
             'uuid' => 'required|uuid', 'type' => 'required|in:opening,count,damage', 'note' => 'nullable|string|max:255', 'lines' => 'required|array|min:1|max:300',
             'lines.*.product_id' => 'required|integer|distinct', 'lines.*.quantity' => ['required', ...self::AMOUNT], 'lines.*.unit_cost' => 'nullable|numeric|min:0|max:999999999|decimal:0,4',
-            ...BatchService::RULES, 'lines.*.batch_id' => 'nullable|integer',
+            ...BatchService::RULES, ...SerialService::RULES, 'lines.*.batch_id' => 'nullable|integer',
         ]), ['quantity', 'unit_cost']);
-        $lines = array_map(fn ($l) => $data['type'] === 'damage' ? ['product_id' => $l['product_id'], 'lost' => $l['quantity'], 'batch_id' => $l['batch_id'] ?? null] : [...$l, 'batch_id' => null], $data['lines']);
+        $lines = array_map(fn ($l) => $data['type'] === 'damage' ? ['product_id' => $l['product_id'], 'lost' => $l['quantity'], 'batch_id' => $l['batch_id'] ?? null, 'serials' => $l['serials'] ?? null] : [...$l, 'batch_id' => null], $data['lines']);
         $document = $this->documents->adjust($request->user(), $branch, $data['uuid'], $data['type'], $lines, $data['note'] ?? null);
 
         return response()->json($document->only('id', 'number', 'value'), 201);
@@ -249,7 +251,7 @@ class StockController extends DocumentController
         $from = $this->branch($request, 'inventory.transfer');
         $data = $this->strings($request->validate([
             'uuid' => 'required|uuid', 'to_branch_id' => 'required|integer|different:branch_id', 'note' => 'nullable|string|max:500', 'lines' => 'required|array|min:1|max:300',
-            'lines.*.product_unit_id' => 'required|integer|distinct', 'lines.*.quantity' => ['required', ...self::QUANTITY],
+            'lines.*.product_unit_id' => 'required|integer|distinct', 'lines.*.quantity' => ['required', ...self::QUANTITY], ...SerialService::RULES,
         ]), ['quantity']);
         $to = Branch::where(['company_id' => $from->company_id, 'is_active' => true])->find($data['to_branch_id']) ?? $this->access->deny();
 
@@ -259,9 +261,9 @@ class StockController extends DocumentController
     public function receiveTransfer(Request $request, int $id): JsonResponse
     {
         $transfer = $this->findTransfer($request, $id, 'inventory.transfer', side: 'toBranch');
-        $data = $this->strings($request->validate(['lines' => 'required|array', 'lines.*.id' => 'required|integer|distinct', 'lines.*.quantity' => ['required', ...self::AMOUNT]]), ['quantity']);
+        $data = $this->strings($request->validate(['lines' => 'required|array', 'lines.*.id' => 'required|integer|distinct', 'lines.*.quantity' => ['required', ...self::AMOUNT], ...SerialService::RULES]), ['quantity']);
 
-        return response()->json($this->presentTransfer($this->documents->receive($request->user(), $transfer, array_column($data['lines'], 'quantity', 'id')), $request));
+        return response()->json($this->presentTransfer($this->documents->receive($request->user(), $transfer, array_column($data['lines'], 'quantity', 'id'), array_column($data['lines'], 'serials', 'id')), $request));
     }
 
     public function cancelTransfer(Request $request, int $id): JsonResponse
@@ -284,10 +286,12 @@ class StockController extends DocumentController
     {
         $t = StockTransfer::with(['branch', 'toBranch', 'user:id,name', 'lines'])->find($transfer->id);
         $user = $request->user();
+        $all = SerialService::of('stock_transfer', $t->id);
+        $serials = SerialService::onLines($t->lines, $all);
 
         return [
             ...$t->only('id', 'number', 'created_at', 'finished_at', 'status', 'value', 'note'), 'from' => $t->branch->name, 'to' => $t->toBranch->name, 'user' => $t->user->name,
-            'lines' => $t->lines->map->only('id', 'name', 'name_ar', 'unit_name', 'quantity', 'received_quantity'),
+            'lines' => $t->lines->map(fn ($l) => [...$l->only('id', 'name', 'name_ar', 'unit_name', 'quantity', 'received_quantity'), 'factor' => (float) $l->factor, 'serials' => $serials[$l->id], 'serials_sent' => $all[$l->product_id] ?? []]),
             'can_receive' => $t->status === 'sent' && $this->can($user, 'inventory.transfer', $t->toBranch),
             'can_cancel' => $t->status === 'sent' && $this->can($user, 'inventory.transfer', $t->branch),
         ];

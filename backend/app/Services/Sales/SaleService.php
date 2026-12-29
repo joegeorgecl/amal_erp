@@ -111,7 +111,7 @@ class SaleService
                 if ($sent) {
                     $lineCost = Money::toMinor($sent->cost, $places); // these goods already left the stock
                 } elseif ($product->type === 'stock') {
-                    $lineCost = $this->stock->issue($branch, $product, StockService::base($input['quantity'], $unit->factor), $places, 'sale', 'sale', $sale->id);
+                    $lineCost = $this->stock->issue($branch, $product, StockService::base($input['quantity'], $unit->factor), $places, 'sale', 'sale', $sale->id, serials: $input['serials'] ?? null);
                 }
                 $cost += $lineCost;
                 $sale->lines()->create([
@@ -335,7 +335,7 @@ class SaleService
                 }
                 $part = fn (string $column) => Money::share(Money::toMinor($line->$column, $places), $from, $to, $line->quantity);
                 $paid = fn (string $column) => ($gone->lowered ?? false) ? Money::shareOfRest(Money::toMinor($line->$column, $places), $done($column), $from, $to, $line->quantity) : $part($column);
-                $row = ['line' => $line, 'quantity' => $input['quantity'], 'net' => $paid('net'), 'tax' => $paid('tax'), 'restocked' => $input['restock']];
+                $row = ['line' => $line, 'quantity' => $input['quantity'], 'net' => $paid('net'), 'tax' => $paid('tax'), 'restocked' => $input['restock'], 'serials' => $input['serials'] ?? null];
                 $row['total'] = $row['net'] + $row['tax'];
                 $row['cost'] = $input['restock'] ? $part('cost') : 0;
                 foreach ($sum as $key => $_) {
@@ -363,9 +363,14 @@ class SaleService
             ]);
             foreach ($rows as $row) {
                 $product = $products[$row['line']->product_id];
-                if ($row['restocked'] && $product->type === 'stock') {
-                    $this->stock->receive($branch, $product, StockService::base($row['quantity'], $row['line']->factor), $row['cost'], $places, 'return', 'sale_return', $return->id,
-                        origins: [['sale', $sale->id], ...($sale->delivery_id ? [['delivery', $sale->delivery_id]] : [])]);
+                if (! $note && $product->type === 'stock') {
+                    $base = StockService::base($row['quantity'], $row['line']->factor);
+                    $origins = [['sale', $sale->id], ...($sale->delivery_id ? [['delivery', $sale->delivery_id]] : [])];
+                    if ($row['restocked']) {
+                        $this->stock->receive($branch, $product, $base, $row['cost'], $places, 'return', 'sale_return', $return->id, origins: $origins, serials: $row['serials']);
+                    } else {
+                        $this->stock->serials->discard($branch, $product, $base, 'return_damaged', 'sale_return', $return->id, $row['serials'], $origins);
+                    }
                 }
                 $return->lines()->create([
                     'sale_id' => $sale->id, 'sale_line_id' => $row['line']->id, 'quantity' => $row['quantity'], 'restocked' => $row['restocked'],

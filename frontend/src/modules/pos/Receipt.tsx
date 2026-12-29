@@ -39,6 +39,7 @@ export function Receipt({ sale, note }: { sale: SaleDetail; note?: ReturnDetail 
           <p>{l.name}</p>
           {l.name_ar && <p dir="rtl">{l.name_ar}</p>}
           <Row label={note.kind === 'note' ? 'Price lowered / تخفيض السعر' : `${plain(l.quantity)} ${l.unit_name}`} value={money(l.total)} />
+          {l.serials.length > 0 && <p className="break-words">S/N: {l.serials.join(', ')}</p>}
         </div>
       ))}
       {!note && sale.lines.map((l) => (
@@ -47,6 +48,7 @@ export function Receipt({ sale, note }: { sale: SaleDetail; note?: ReturnDetail 
           {l.name_ar && <p dir="rtl">{l.name_ar}</p>}
           <Row label={`${plain(l.quantity)} ${l.unit_name} × ${money(l.unit_price)}`} value={money(l.total)} />
           {Number(l.discount) > 0 && <Row label="Discount / خصم" value={`−${money(l.discount)}`} />}
+          {l.serials.length > 0 && <p className="break-words">S/N: {l.serials.join(', ')}</p>}
           {l.exemption_reason && <p>{l.exemption_reason}</p>}
         </div>
       ))}

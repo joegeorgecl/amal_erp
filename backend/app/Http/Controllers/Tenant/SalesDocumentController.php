@@ -4,8 +4,10 @@ namespace App\Http\Controllers\Tenant;
 
 use App\Models\Tenant\BranchDocument;
 use App\Models\Tenant\Delivery;
+use App\Models\Tenant\Product;
 use App\Models\Tenant\SalesDocument;
 use App\Services\Access\AccessControl;
+use App\Services\Inventory\SerialService;
 use App\Services\Sales\SalesDocumentService;
 use App\Services\Sales\SalesForm;
 use Illuminate\Database\Eloquent\Builder;
@@ -94,7 +96,7 @@ class SalesDocumentController extends DocumentController
         $order = $this->document($request, SalesDocument::class, $id, 'sales.deliver');
         $data = $this->strings($request->validate([
             'uuid' => 'required|uuid', 'driver' => 'nullable|string|max:100', 'note' => 'nullable|string|max:500', 'lines' => 'required|array|min:1|max:300',
-            'lines.*.line_id' => 'required|integer|distinct', 'lines.*.quantity' => ['required', ...self::QUANTITY],
+            'lines.*.line_id' => 'required|integer|distinct', 'lines.*.quantity' => ['required', ...self::QUANTITY], ...SerialService::RULES,
         ]), self::FIGURES);
 
         return response()->json($this->documents->deliver($request->user(), $order, $data)->only('id', 'number'), 201);
@@ -118,11 +120,12 @@ class SalesDocumentController extends DocumentController
     {
         $d = $this->read($request, Delivery::class, $id);
         $status = self::deliveryStatus($d);
+        $serials = SerialService::onLines($d->lines, SerialService::of('delivery', $d->id));
 
         return response()->json([
             ...$d->only('id', 'number', 'created_at', 'driver', 'note', 'sales_document_id'), 'branch' => $d->branch->name, 'user' => $d->user->name, 'customer' => $this->customer($d),
             'order_number' => $d->order->number, 'reference' => $d->order->reference, 'sale_id' => $d->sale?->id, 'sale_number' => $d->sale?->number, 'status' => $status,
-            'lines' => $d->lines->map->only('id', 'name', 'name_ar', 'unit_name', 'quantity'),
+            'lines' => $d->lines->map(fn ($l) => [...$l->only('id', 'name', 'name_ar', 'unit_name', 'quantity'), 'serials' => $serials[$l->id]]),
             'can' => [
                 'cancel' => $status === 'open' && $this->can($request->user(), 'sales.deliver', $d->branch),
                 'invoice' => $status === 'open' && $this->can($request->user(), 'sales.invoice', $d->branch),
@@ -204,15 +207,16 @@ class SalesDocumentController extends DocumentController
         $document = SalesDocument::with(['branch.company', 'customer', 'user:id,name', 'salesperson:id,name', 'lines', 'source:id,number', 'deliveries.sale:id,number,delivery_id', 'sales:id,number,total,sold_at,sales_document_id'])->find($document->id);
         $done = $document->type === 'order' ? SalesForm::fulfilled($document->id) : [];
         $user = $request->user();
+        $numbered = Product::whereIn('id', $document->lines->pluck('product_id'))->where('tracks_serials', true)->pluck('id')->flip();
         $status = $this->status($document, $done);
         $live = in_array($status, ['open', 'partly'], true);
         $manage = $this->can($user, self::MANAGE[$document->type], $document->branch);
 
         return [
             ...$document->only('id', 'type', 'number', 'document_date', 'target_date', 'reference', 'note', 'terms', 'discount', 'net', 'tax', 'total', 'created_at', 'source_id'), 'status' => $status,
-            'source_number' => $document->source?->number, 'branch' => $document->branch->name, 'user' => $document->user->name, 'salesperson' => ($document->salesperson ?? $document->user)->name, 'customer' => $this->customer($document),
+            'source_number' => $document->source?->number, 'branch_id' => $document->branch_id, 'branch' => $document->branch->name, 'user' => $document->user->name, 'salesperson' => ($document->salesperson ?? $document->user)->name, 'customer' => $this->customer($document),
             'lines' => $document->lines->map(fn ($l) => [
-                ...$l->only('id', 'name', 'name_ar', 'unit_name', 'quantity', 'unit_price', 'discount', 'tax_rate', 'price_includes_tax', 'net', 'tax', 'total'), 'done' => $done[SalesForm::key($l)] ?? '0',
+                ...$l->only('id', 'name', 'name_ar', 'unit_name', 'quantity', 'unit_price', 'discount', 'tax_rate', 'price_includes_tax', 'net', 'tax', 'total', 'product_id'), 'done' => $done[SalesForm::key($l)] ?? '0', 'factor' => (float) $l->factor, 'tracks_serials' => isset($numbered[$l->product_id]),
             ]),
             'deliveries' => $document->deliveries->map(fn ($d) => [...$d->only('id', 'number', 'created_at'), 'status' => self::deliveryStatus($d)]),
             'sales' => $document->sales->map->only('id', 'number', 'total', 'sold_at'),

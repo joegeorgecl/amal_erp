@@ -3,11 +3,13 @@
 namespace App\Http\Controllers\Tenant;
 
 use App\Models\Tenant\Company;
+use App\Models\Tenant\Product;
 use App\Models\Tenant\Purchase;
 use App\Models\Tenant\PurchaseReturn;
 use App\Models\Tenant\PurchaseReturnLine;
 use App\Services\Access\AccessControl;
 use App\Services\Inventory\BatchService;
+use App\Services\Inventory\SerialService;
 use App\Services\Purchases\PurchaseService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -87,7 +89,7 @@ class PurchaseController extends DocumentController
             'rounding' => 'nullable|numeric|between:-1,1|decimal:0,3', 'note' => 'nullable|string|max:500',
             'lines' => 'required|array|min:1|max:300', 'lines.*.goods_receipt_line_id' => 'required_with:goods_receipt_id|integer|distinct',
             'lines.*.product_unit_id' => 'required_without:goods_receipt_id|integer|distinct', 'lines.*.quantity' => ['required_without:goods_receipt_id', ...self::QUANTITY],
-            ...BatchService::RULES, 'lines.*.unit_price' => ['required', ...self::AMOUNT], 'lines.*.discount' => ['nullable', ...self::AMOUNT],
+            ...BatchService::RULES, ...SerialService::RULES, 'lines.*.unit_price' => ['required', ...self::AMOUNT], 'lines.*.discount' => ['nullable', ...self::AMOUNT],
             'charges' => 'array|max:20', 'charges.*.name' => 'required|string|max:100', 'charges.*.amount' => ['required', ...self::QUANTITY], 'charges.*.tax_group_id' => 'nullable|integer',
             'payment' => 'nullable|array', 'payment.method' => 'required_with:payment|in:cash,bank', 'payment.amount' => ['required_with:payment', ...self::AMOUNT],
         ]);
@@ -115,7 +117,7 @@ class PurchaseController extends DocumentController
         $purchase = $this->document($request, Purchase::class, $id, 'purchases.manage');
         $data = $request->validate([
             'uuid' => 'required|uuid', 'reason' => 'required|string|max:255', 'lines' => 'required|array|min:1|max:300',
-            'lines.*.purchase_line_id' => 'required|integer|distinct', 'lines.*.quantity' => ['required', ...self::QUANTITY],
+            'lines.*.purchase_line_id' => 'required|integer|distinct', 'lines.*.quantity' => ['required', ...self::QUANTITY], ...SerialService::RULES,
         ]);
         $return = $this->purchases->sendBack($request->user(), $purchase, $this->strings($data, self::FIGURES));
 
@@ -137,11 +139,12 @@ class PurchaseController extends DocumentController
     public function showReturn(Request $request, int $id): JsonResponse
     {
         $r = $this->document($request, PurchaseReturn::class, $id, 'purchases.view')->load(['purchase.vendor', 'user:id,name', 'lines.line']);
+        $serials = SerialService::onLines($r->lines->map->line, SerialService::of('purchase_return', $r->id));
 
         return response()->json([
             ...$r->only('id', 'kind', 'number', 'created_at', 'reason', 'net', 'tax', 'rounding', 'total', 'purchase_id'), 'branch' => $r->branch->name, 'user' => $r->user->name,
             'purchase_number' => $r->purchase->number, 'vendor_invoice_number' => $r->purchase->vendor_invoice_number, 'invoice_date' => $r->purchase->invoice_date, 'vendor' => $r->purchase->vendor->only('id', 'name', 'vat_number'),
-            'lines' => $r->lines->map(fn ($l) => [...$l->line->only('name', 'name_ar', 'unit_name', 'tax_rate'), ...$l->only('id', 'quantity', 'net', 'tax', 'total')]),
+            'lines' => $r->lines->map(fn ($l) => [...$l->line->only('name', 'name_ar', 'unit_name', 'tax_rate'), ...$l->only('id', 'quantity', 'net', 'tax', 'total'), 'serials' => $serials[$l->purchase_line_id]]),
         ]);
     }
 
@@ -165,12 +168,17 @@ class PurchaseController extends DocumentController
         $returned = PurchaseService::returned($p->id);
         $credited = PurchaseReturnLine::where('purchase_id', $p->id)->groupBy('purchase_line_id')->selectRaw('purchase_line_id, sum(total) AS total')->pluck('total', 'purchase_line_id');
         $user = $request->user();
-        $batches = $p->goods_receipt_id ? BatchService::of('goods_receipt', $p->goods_receipt_id) : BatchService::of('purchase', $p->id);
+        $origin = $p->goods_receipt_id ? ['goods_receipt', $p->goods_receipt_id] : ['purchase', $p->id];
+        $batches = BatchService::of(...$origin);
+        $serials = SerialService::onLines($p->lines, SerialService::of(...$origin));
+        $here = SerialService::bought($p->branch_id, $origin);
+        $numbered = Product::whereIn('id', $p->lines->pluck('product_id'))->where('tracks_serials', true)->pluck('id')->flip();
 
         return [
             ...$p->only('id', 'number', 'vendor_invoice_number', 'invoice_date', 'due_date', 'discount', 'net', 'tax', 'rounding', 'total', 'tax_recoverable', 'note', 'created_at'),
             'vendor' => $p->vendor->only('id', 'name', 'vat_number'), 'branch' => $p->branch->name, 'user' => $p->user->name, 'receipt_number' => $p->receipt?->number,
-            'lines' => $p->lines->map(fn ($l) => [...$l->only('id', 'name', 'name_ar', 'unit_name', 'quantity', 'unit_price', 'discount', 'tax_rate', 'total'), 'returned' => $returned[$l->id] ?? '0', 'credited' => $credited[$l->id] ?? '0', 'batches' => $batches[$l->product_id] ?? []]),
+            'lines' => $p->lines->map(fn ($l) => [...$l->only('id', 'name', 'name_ar', 'unit_name', 'quantity', 'unit_price', 'discount', 'tax_rate', 'total'), 'returned' => $returned[$l->id] ?? '0', 'credited' => $credited[$l->id] ?? '0', 'batches' => $batches[$l->product_id] ?? [],
+                'factor' => (float) $l->factor, 'tracks_serials' => isset($numbered[$l->product_id]), 'serials' => $serials[$l->id], 'serials_here' => $here[$l->product_id] ?? []]),
             'charges' => $p->charges->map->only('id', 'name', 'tax_rate', 'net', 'tax', 'total'),
             'payments' => $p->payments->map->only('id', 'method', 'amount', 'paid_on', 'reference', 'voucher_id'),
             'returns' => $p->returns->map->only('id', 'kind', 'number', 'created_at', 'reason', 'total'),

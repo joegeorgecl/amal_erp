@@ -66,4 +66,4 @@ export function PrintSheet<T extends { id: number }>({ title, number, company, a
 }
 
 /** A product with its Arabic name below. */
-export const Both = ({ line }: { line: { name: string; name_ar?: string | null } }) => <>{line.name}{line.name_ar && <span className="block text-slate-600"><bdi>{line.name_ar}</bdi></span>}</>
+export const Both = ({ line }: { line: { name: string; name_ar?: string | null; serials?: string[] } }) => <>{line.name}{line.name_ar && <span className="block text-slate-600"><bdi>{line.name_ar}</bdi></span>}{!!line.serials?.length && <span className="block text-[10px] break-words text-slate-600">S/N: <bdi>{line.serials.join(', ')}</bdi></span>}</>

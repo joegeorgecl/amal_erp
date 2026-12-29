@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Languages, LayoutGrid, Minus, Pause, Plus, ReceiptText, Search, Trash2, User, X } from 'lucide-react'
+import { Languages, LayoutGrid, Minus, Pause, Plus, ReceiptText, ScanBarcode, Search, Trash2, User, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import { Button, ErrorNote, Field, Input, Select, Sheet } from '../../components/ui'
+import { pieces, SerialFields, SerialList } from '../../components/Serials'
 import { api, readError, session } from '../../lib/api'
 import { amount, decimalsOf, plain } from '../../lib/countries'
 import { useI18n } from '../../lib/i18n'
@@ -13,7 +14,7 @@ import { PrintButton, Receipt } from './Receipt'
 import { SizePicker } from './SizePicker'
 import type { Catalog, ClosedShift, PosCustomer, PosFamily, PosProduct, PosUnit, SaleDetail, Shift } from './types'
 
-type Line = { unit: number; quantity: string; discount: string }
+type Line = { unit: number; quantity: string; discount: string; serials?: string[] }
 type Cart = { lines: Line[]; customer: PosCustomer | null; discount: string }
 export type SalePayload = { uuid: string; [key: string]: unknown }
 const empty: Cart = { lines: [], customer: null, discount: '' }
@@ -38,6 +39,7 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
   const [dialog, setDialog] = useState<'pay' | 'customer' | 'held' | 'hold' | 'close' | null>(null)
   const [done, setDone] = useState<SaleDetail | null>(null)
   const [sizes, setSizes] = useState<Tile | null>(null)
+  const [numbering, setNumbering] = useState<PosUnit | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const name = (r: { name: string; name_ar: string | null }) => (lang === 'ar' && r.name_ar) || r.name
 
@@ -51,7 +53,8 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
   const base = calculate(calcLines, '0', places)
   const billDiscount = discountAmount(cart.discount, base.discountable, places)
   const totals = calculate(calcLines, billDiscount, places)
-  const ready = rows.length > 0 && totals.valid && rows.every((r) => scale(r.line.quantity, 3) > 0n)
+  const numbered = (r: (typeof rows)[number]) => !r.product.tracks_serials || (r.line.serials?.length ?? 0) === pieces(r.line.quantity, r.unit.factor)
+  const ready = rows.length > 0 && totals.valid && rows.every((r) => scale(r.line.quantity, 3) > 0n && numbered(r))
   const money = (v: bigint) => amount(currency, unscale(v, places))
 
   const change = (index: number, patch: Partial<Line>) => setCart((c) => ({ ...c, lines: c.lines.map((l, i) => (i === index ? { ...l, ...patch } : l)) }))
@@ -59,8 +62,14 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
     const next = scale(cart.lines[index].quantity, 3) + by
     if (next > 0n) change(index, { quantity: plain(unscale(next, 3)) })
   }
+  /** Pieces with serial numbers: the bill has as many as were scanned. */
+  const setSerials = (unit: PosUnit, serials: string[]) => setCart((c) => {
+    const line = { unit: unit.id, quantity: plain(serials.length / unit.factor), serials }
+    return c.lines.some((l) => l.unit === unit.id) ? { ...c, lines: c.lines.map((l) => (l.unit === unit.id ? { ...l, ...line } : l)) } : { ...c, lines: [...c.lines, { ...line, discount: '' }] }
+  })
   const add = (unit: PosUnit) => {
     setNotice('')
+    if (units.get(unit.id)?.product.tracks_serials) return setNumbering(unit)
     setCart((c) => {
       const i = c.lines.findIndex((l) => l.unit === unit.id)
       return i < 0
@@ -90,12 +99,31 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
   }, [catalog, query, category])
   const pick = (tile: Tile) => { if (tile.products.length > 1) setSizes(tile); else add(tile.products[0].units[0]) }
 
+  // Not a barcode, but perhaps the serial number of one piece on the shelf.
+  const findSerial = async (typed: string) => {
+    const missing = () => { setNotice(`${t('Not found')}: ${typed}`); input.current?.select() }
+    if (!catalog?.products.some((p) => p.tracks_serials)) return missing()
+    try {
+      const { data } = await api.get<{ data: { product_id: number; number: string }[] }>('serials/available', { params: { branch_id: shift.branch.id, number: typed.trim() } })
+      const hit = data.data[0]
+      const unit = catalog.products.find((p) => p.id === hit?.product_id)?.units[0]
+      if (!unit) return missing()
+      setCart((c) => {
+        const line = c.lines.find((l) => l.unit === unit.id)
+        if (line?.serials?.includes(hit.number)) return c
+        const serials = [...(line?.serials ?? []), hit.number]
+        return { ...c, lines: line ? c.lines.map((l) => (l === line ? { ...l, serials, quantity: String(serials.length) } : l)) : [...c.lines, { unit: unit.id, quantity: '1', discount: '', serials }] }
+      })
+      setNotice(''); setSearch('')
+    } catch (error) { setNotice(readError(error).message) }
+  }
+
   // A scanner types the code and presses Enter.
   const scan = (e: FormEvent) => {
     e.preventDefault()
     if (!query) return
     const exact = [...units.values()].find(({ unit }) => unit.barcode?.toLowerCase() === query) ?? (() => { const p = catalog?.products.find((x) => x.sku.toLowerCase() === query); return p && { product: p, unit: p.units[0] } })()
-    if (exact) { add(exact.unit); setSearch('') } else if (shown.length === 1) { pick(shown[0]); setSearch('') } else { setNotice(`${t('Not found')}: ${search}`); input.current?.select() }
+    if (exact) { add(exact.unit); setSearch('') } else if (shown.length === 1) { pick(shown[0]); setSearch('') } else void findSerial(search)
   }
 
   const finish = (sale: SaleDetail) => {
@@ -107,7 +135,7 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
   const pay = () => { if (ready && !pending) setDialog('pay') }
 
   const paying = dialog === 'pay' || !!pending
-  const busy = !!dialog || !!done || !!pending || !!sizes
+  const busy = !!dialog || !!done || !!pending || !!sizes || !!numbering
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'F3' || e.key === 'F4' || e.key === 'F2') e.preventDefault()
@@ -165,13 +193,16 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
               return (
                 <li key={line.unit} className="space-y-2 border-b border-slate-100 p-3 text-sm">
                   <div className="flex items-start justify-between gap-2"><span className="font-medium">{name(product)}</span><span dir="ltr" className="font-semibold">{money(totals.lines[i].gross - scale(calcLines[i].discount, places))}</span></div>
+                  <SerialList serials={line.serials} />
                   <div className="flex items-center gap-1.5">
+                    {product.tracks_serials ? <><Button className={`h-9! min-w-0 flex-1 ${numbered(rows[i]) ? '' : 'border-red-300! text-red-600!'}`} onClick={() => setNumbering(unit)}><ScanBarcode size={16} /> {t('Serial numbers')}</Button><span className="px-1 whitespace-nowrap text-slate-600">{plain(line.quantity)} {name(unit)}</span></> : <>
                     <button type="button" aria-label={t('Less')} onClick={() => step(index, -1000n)} className="rounded-md border border-slate-200 p-2 hover:bg-slate-50"><Minus size={14} /></button>
                     <Input aria-label={t('Quantity')} inputMode="decimal" value={line.quantity} onChange={(e) => /^\d{0,6}(\.\d{0,3})?$/.test(e.target.value) && (unit.decimals || !e.target.value.includes('.')) && change(index, { quantity: e.target.value })} className="h-9! w-16! px-1! text-center" />
                     <button type="button" aria-label={t('More')} onClick={() => step(index, 1000n)} className="rounded-md border border-slate-200 p-2 hover:bg-slate-50"><Plus size={14} /></button>
                     {product.units.length > 1
                       ? <Select aria-label={t('Units')} value={unit.id} onChange={(e) => change(index, { unit: Number(e.target.value) })} className="h-9! w-auto! min-w-0 flex-1 px-2!">{product.units.filter((u) => u.id === unit.id || !cart.lines.some((l) => l.unit === u.id)).map((u) => <option key={u.id} value={u.id}>{name(u)}</option>)}</Select>
                       : <span className="flex-1 truncate px-1 text-slate-500">{name(unit)}</span>}
+                    </>}
                     {shift.can.discount && <Input aria-label={t('Discount')} placeholder={t('Disc.')} value={line.discount} onChange={(e) => /^\d{0,9}(\.\d{0,3})?%?$/.test(e.target.value) && change(index, { discount: e.target.value })} className="h-9! w-16! px-2!" />}
                     <button type="button" aria-label={t('Delete')} onClick={() => setCart((c) => ({ ...c, lines: c.lines.filter((_, j) => j !== index) }))} className="rounded p-2 text-red-600 hover:bg-red-50"><Trash2 size={14} /></button>
                   </div>
@@ -199,7 +230,7 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
         <Payment currency={currency} total={totals.total} customer={cart.customer} pending={pending} onPending={setPending} onClose={() => setDialog(null)} onDone={finish} onStale={stale}
           build={(payments) => ({
             uuid: crypto.randomUUID(), shift_id: shift.id, customer_id: cart.customer?.id ?? null, discount: billDiscount, expected_total: unscale(totals.total, places), payments,
-            lines: rows.map(({ line, unit }, i) => ({ product_unit_id: unit.id, quantity: line.quantity, discount: calcLines[i].discount })),
+            lines: rows.map(({ line, unit }, i) => ({ product_unit_id: unit.id, quantity: line.quantity, discount: calcLines[i].discount, serials: line.serials })),
           })} />
       )}
       {dialog === 'customer' && <CustomerPicker onClose={() => setDialog(null)} onPick={(c) => { setCart((x) => ({ ...x, customer: c.id === catalog?.walk_in.id ? null : c })); setDialog(null) }} />}
@@ -207,6 +238,8 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
       {dialog === 'held' && <HeldBills blocked={rows.length > 0} onClose={() => setDialog(null)} onResume={(c) => { setCart(c); setDialog(null) }} />}
       {dialog === 'close' && <CloseShift shift={shift} unfinished={rows.length > 0 || !!pending} onClose={() => setDialog(null)} onClosed={(s) => { localStorage.removeItem(store); onClosed(s) }} />}
       {sizes?.family && <SizePicker family={sizes.family} title={name(sizes.family)} products={sizes.products} price={(p) => amount(currency, price(p.units[0]))} onClose={() => setSizes(null)} onPick={(p) => { add(p.units[0]); setSizes(null) }} />}
+      {numbering && units.get(numbering.id) && <SerialPicker title={name(units.get(numbering.id)!.product)} branchId={shift.branch.id} productId={units.get(numbering.id)!.product.id} unit={numbering} start={cart.lines.find((l) => l.unit === numbering.id)?.serials}
+        onClose={() => setNumbering(null)} onSave={(serials) => { setSerials(numbering, serials); setNumbering(null) }} />}
       {done && (
         <Sheet open onClose={() => setDone(null)} title="Sale completed" footer={<>{shift.can.print && <PrintButton sale={done} />}<Button variant="primary" autoFocus onClick={() => setDone(null)}>{t('New sale')}</Button></>}>
           {Number(done.change) > 0 && <div className="rounded-lg bg-green-50 p-4 text-center"><p className="text-sm text-green-800">{t('Change to give back')}</p><p dir="ltr" className="text-3xl font-bold text-green-800">{currency} {amount(currency, done.change)}</p></div>}
@@ -214,6 +247,20 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
         </Sheet>
       )}
     </div>
+  )
+}
+
+/** Which phone is it? As many are sold as numbers are entered. */
+function SerialPicker({ title, branchId, productId, unit, start = [], onSave, onClose }: { title: string; branchId: number; productId: number; unit: PosUnit; start?: string[]; onSave: (serials: string[]) => void; onClose: () => void }) {
+  const { t } = useI18n()
+  const [serials, setSerials] = useState(start)
+  const ready = serials.length > 0 && serials.length % unit.factor === 0
+  return (
+    <Sheet open onClose={onClose} title={title} footer={<><Button onClick={onClose}>{t('Cancel')}</Button><Button variant="primary" disabled={!ready} onClick={() => onSave(serials)}>{t('Add to bill')} ({plain(Math.floor(serials.length / unit.factor))})</Button></>}>
+      <p className="text-sm text-slate-600">{t('Scan the serial number of each piece you sell. Press Enter again when you are done.')}</p>
+      {unit.factor > 1 && <p className="text-sm font-medium">1 {unit.name} = {unit.factor}</p>}
+      <SerialFields autoFocus name={title} branchId={branchId} productId={productId} value={serials} onChange={setSerials} onDone={() => ready && onSave(serials)} />
+    </Sheet>
   )
 }
 
@@ -254,7 +301,7 @@ function CustomerPicker({ onPick, onClose }: { onPick: (c: PosCustomer) => void;
 function HoldBill({ cart, onHeld, onClose }: { cart: Cart; onHeld: () => void; onClose: () => void }) {
   const { t } = useI18n()
   const [label, setLabel] = useState('')
-  const hold = useMutation({ mutationFn: () => api.post('pos/held-bills', { label: label || null, cart: { customer: cart.customer, discount: cart.discount, lines: cart.lines.map((l) => ({ product_unit_id: l.unit, quantity: l.quantity || '1', discount: l.discount })) } }), onSuccess: onHeld })
+  const hold = useMutation({ mutationFn: () => api.post('pos/held-bills', { label: label || null, cart: { customer: cart.customer, discount: cart.discount, lines: cart.lines.map((l) => ({ product_unit_id: l.unit, quantity: l.quantity || '1', discount: l.discount, serials: l.serials })) } }), onSuccess: onHeld })
   return (
     <Sheet open onClose={onClose} title="Hold bill" footer={<><Button onClick={onClose}>{t('Cancel')}</Button><Button variant="primary" type="submit" form="hold" disabled={hold.isPending}>{t('Hold')}</Button></>}>
       <form id="hold" onSubmit={(e) => { e.preventDefault(); hold.mutate() }} className="space-y-4">
@@ -266,13 +313,13 @@ function HoldBill({ cart, onHeld, onClose }: { cart: Cart; onHeld: () => void; o
 }
 
 type Held = { id: number; label: string | null; user: string; created_at: string; items: number }
-type HeldCart = { customer?: PosCustomer | null; discount?: string | null; lines: { product_unit_id: number; quantity: string; discount?: string | null }[] }
+type HeldCart = { customer?: PosCustomer | null; discount?: string | null; lines: { product_unit_id: number; quantity: string; discount?: string | null; serials?: string[] | null }[] }
 function HeldBills({ blocked, onResume, onClose }: { blocked: boolean; onResume: (c: Cart) => void; onClose: () => void }) {
   const { t } = useI18n()
   const { data, error, refetch } = useQuery({ queryKey: ['pos', 'held'], staleTime: 0, queryFn: async () => (await api.get<{ data: Held[] }>('pos/held-bills')).data.data })
   const resume = useMutation({
     mutationFn: async (id: number) => (await api.post<HeldCart>(`pos/held-bills/${id}/resume`)).data,
-    onSuccess: (c) => onResume({ customer: c.customer ?? null, discount: c.discount ?? '', lines: c.lines.map((l) => ({ unit: l.product_unit_id, quantity: l.quantity, discount: l.discount ?? '' })) }),
+    onSuccess: (c) => onResume({ customer: c.customer ?? null, discount: c.discount ?? '', lines: c.lines.map((l) => ({ unit: l.product_unit_id, quantity: l.quantity, discount: l.discount ?? '', serials: l.serials ?? undefined })) }),
     onError: () => void refetch(),
   })
   const failed = resume.error ?? error

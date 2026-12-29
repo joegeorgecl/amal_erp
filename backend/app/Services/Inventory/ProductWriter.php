@@ -9,7 +9,7 @@ use App\Services\Companies\Sequence;
 /** Saves a product with its units. Used by the product form and by the import. The values must be checked already. */
 class ProductWriter
 {
-    public function __construct(private BatchService $batches) {}
+    public function __construct(private BatchService $batches, private SerialService $serials) {}
 
     public const FAMILY_MESSAGE = 'This product is one of several sizes or colours. Change its name, category, brand, tax, reorder level and basic unit in Masters > Sizes & Colours.';
 
@@ -42,9 +42,13 @@ class ProductWriter
         }
         $record->fill($data);
         $switched = $record->exists && $record->isDirty('tracks_expiry');
+        $numbered = $record->exists && $record->isDirty('tracks_serials');
         $record->save();
         if ($switched) {
             $this->batches->forget($record->id);
+        }
+        if ($numbered) {
+            $this->serials->forget($record->id);
         }
 
         // Clear first, so that swapping barcodes or the basic unit between rows cannot collide on the way.

@@ -11,13 +11,13 @@ class Product extends Model
 {
     protected $fillable = [
         'company_id', 'sku', 'name', 'name_ar', 'description', 'type', 'category_id', 'brand_id', 'tax_group_id',
-        'price_includes_tax', 'cost_price', 'reorder_level', 'is_active', 'family_id', 'variant', 'tracks_expiry',
+        'price_includes_tax', 'cost_price', 'reorder_level', 'is_active', 'family_id', 'variant', 'tracks_expiry', 'tracks_serials', 'warranty_months',
     ];
 
     // Prices stay decimal strings: binary floats cannot hold money exactly.
-    protected $casts = ['price_includes_tax' => 'boolean', 'tracks_expiry' => 'boolean', 'is_active' => 'boolean', 'cost_price' => 'decimal:4', 'variant' => 'array'];
+    protected $casts = ['price_includes_tax' => 'boolean', 'tracks_expiry' => 'boolean', 'tracks_serials' => 'boolean', 'is_active' => 'boolean', 'cost_price' => 'decimal:4', 'variant' => 'array'];
 
-    protected $attributes = ['is_active' => true, 'tracks_expiry' => false];
+    protected $attributes = ['is_active' => true, 'tracks_expiry' => false, 'tracks_serials' => false];
 
     /** Every word must be somewhere in the name or SKU, so "shirt red" finds "T-shirt - M / Red". A barcode must be complete. */
     public function scopeSearch(Builder $query, string $text): void

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeftRight, BadgePercent, CalendarClock, BellRing, CalendarDays, Coins, Gauge, History, ShoppingCart, TriangleAlert, Banknote, BarChart3, CircleDollarSign, HandCoins, Landmark, NotebookPen, Percent, PieChart, Receipt as ReceiptIcon, TrendingUp, UserRoundMinus, UserRoundPlus, Wallet, BookOpen, Box, Building, Calculator, ClipboardList, Clock, Barcode, Contact, Database, FileMinus, FileQuestion, Hash, LayoutDashboard, MonitorSmartphone, Package, PackageCheck, PackageX, FileText, ReceiptText, Ruler, Scale, ScrollText, Settings, ShieldCheck, ShoppingBag, SlidersHorizontal, Store, Tag, Tags, Truck, Undo2, Users, Shirt, LockKeyhole } from 'lucide-react'
+import { ScanBarcode, ArrowLeftRight, BadgePercent, CalendarClock, BellRing, CalendarDays, Coins, Gauge, History, ShoppingCart, TriangleAlert, Banknote, BarChart3, CircleDollarSign, HandCoins, Landmark, NotebookPen, Percent, PieChart, Receipt as ReceiptIcon, TrendingUp, UserRoundMinus, UserRoundPlus, Wallet, BookOpen, Box, Building, Calculator, ClipboardList, Clock, Barcode, Contact, Database, FileMinus, FileQuestion, Hash, LayoutDashboard, MonitorSmartphone, Package, PackageCheck, PackageX, FileText, ReceiptText, Ruler, Scale, ScrollText, Settings, ShieldCheck, ShoppingBag, SlidersHorizontal, Store, Tag, Tags, Truck, Undo2, Users, Shirt, LockKeyhole } from 'lucide-react'
 import { useState, type ReactElement } from 'react'
 import { Navigate, Route, Routes } from 'react-router'
 import { Shell, type NavItem } from '../../components/Shell'
@@ -30,6 +30,7 @@ import { NewPurchase, PurchasePage, PurchaseReturns, Purchases } from './Purchas
 import { BalanceSheet, Ledger, OpenInvoices, ProfitLoss, SalesReport, TrialBalance, VatReport } from './Reports'
 import { Roles } from './Roles'
 import { ExpiryDates, ExpiryWarning } from './Expiry'
+import { SerialNumbers, SerialPage } from './SerialNumbers'
 import { SalesReturns, Shifts, Stock } from './Sales'
 import { Deliveries, DeliveryPage, SalesDocumentPage, SalesDocuments } from './SalesDocuments'
 import { SalesFormPage } from './SalesForm'
@@ -140,6 +141,7 @@ function Workspace({ name, companies }: { name: string; companies: Company[] }) 
     { label: 'Inventory', icon: Package, pages: [
       { to: '/stock', label: 'Stock', icon: ClipboardList, show: can('inventory.view'), element: <Stock /> },
       { to: '/expiry', label: 'Expiry Dates', icon: CalendarClock, show: can('inventory.view'), element: <ExpiryDates /> },
+      { to: '/serials', label: 'Serial Numbers', icon: ScanBarcode, show: can('inventory.view'), element: <SerialNumbers />, detail: <SerialPage /> },
       { to: '/transfers', label: 'Transfers', icon: ArrowLeftRight, show: can('inventory.view'), element: <Transfers />, create: can('inventory.transfer') && <NewTransfer />, detail: <TransferPage /> },
       { to: '/adjustments', label: 'Adjustments', icon: SlidersHorizontal, show: can('inventory.view'), element: <Adjustments />, create: can('inventory.adjust') && <NewAdjustment />, detail: <AdjustmentPage /> },
     ] },

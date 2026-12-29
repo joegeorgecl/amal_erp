@@ -7,6 +7,7 @@ use App\Models\Tenant\Customer;
 use App\Models\Tenant\Product;
 use App\Models\Tenant\Sale;
 use App\Services\Access\AccessControl;
+use App\Services\Inventory\SerialService;
 use App\Services\Sales\SaleService;
 use App\Services\Sales\SalesForm;
 use Illuminate\Http\JsonResponse;
@@ -30,7 +31,7 @@ class SalesInvoiceController extends DocumentController
             'reference' => 'nullable|string|max:100', 'note' => 'nullable|string|max:500', 'terms' => 'nullable|string|max:2000', 'salesperson_id' => 'nullable|integer',
             'discount' => ['nullable', ...self::AMOUNT], 'expected_total' => ['required', ...self::AMOUNT],
             'lines' => 'required|array|min:1|max:300', 'lines.*.product_unit_id' => 'required|integer|distinct',
-            'lines.*.quantity' => ['required', ...self::QUANTITY], 'lines.*.unit_price' => ['required', ...self::AMOUNT], 'lines.*.discount' => ['nullable', ...self::AMOUNT],
+            'lines.*.quantity' => ['required', ...self::QUANTITY], 'lines.*.unit_price' => ['required', ...self::AMOUNT], 'lines.*.discount' => ['nullable', ...self::AMOUNT], ...SerialService::RULES,
             'payment' => 'nullable|array', 'payment.method' => 'required_with:payment|in:cash,card,bank', 'payment.amount' => ['required_with:payment', ...self::AMOUNT],
         ]), ['quantity', 'unit_price', 'discount', 'expected_total', 'amount']);
         if (isset($data['payment']) && ! $this->can($request->user(), 'sales.receive_payment', $branch)) {

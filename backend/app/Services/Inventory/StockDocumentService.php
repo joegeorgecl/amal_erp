@@ -20,7 +20,7 @@ class StockDocumentService
     /**
      * Opening stock and counts set the quantity that is on the shelf. Damage takes the lost quantity away.
      *
-     * @param  list<array{product_id: int, quantity?: string, lost?: string, unit_cost?: ?string, batches?: ?array, batch_id?: ?int}>  $input  in basic units
+     * @param  list<array{product_id: int, quantity?: string, lost?: string, unit_cost?: ?string, batches?: ?array, batch_id?: ?int, serials?: ?list<string>}>  $input  in basic units
      */
     public function adjust(User $user, Branch $branch, string $uuid, string $type, array $input, ?string $note): StockAdjustment
     {
@@ -52,7 +52,7 @@ class StockDocumentService
                     throw new ApiException('invalid_quantity', 'Damaged goods can only lower the quantity.');
                 }
                 $rows[] = ['product' => $product, 'unit' => $unit->name, 'before' => $before, 'after' => $after, 'change' => $change, 'cost' => $line['unit_cost'] ?? null,
-                    'batches' => $line['batches'] ?? null, 'batch_id' => $line['batch_id'] ?? null];
+                    'batches' => $line['batches'] ?? null, 'batch_id' => $line['batch_id'] ?? null, 'serials' => $line['serials'] ?? null];
             }
             if (! array_filter($rows, fn ($r) => bccomp($r['change'], '0', 6) !== 0)) {
                 throw new ApiException('no_change', 'The stock already has this quantity.');
@@ -93,7 +93,7 @@ class StockDocumentService
             $transfer = StockTransfer::create([...$this->lines->header($user, $from, $data['uuid'], 'TRF'), 'to_branch_id' => $to->id, 'status' => 'sent', 'value' => '0', 'note' => $data['note'] ?? null]);
             $total = 0;
             foreach ($lines as $line) {
-                $cost = $this->stock->issue($from, $line['product'], StockService::base($line['quantity'], $line['factor']), $places, 'transfer_out', 'stock_transfer', $transfer->id);
+                $cost = $this->stock->issue($from, $line['product'], StockService::base($line['quantity'], $line['factor']), $places, 'transfer_out', 'stock_transfer', $transfer->id, serials: $line['serials'] ?? null);
                 $transfer->lines()->create([...$this->lines->row($line), 'cost' => Money::fromMinor($cost, $places)]);
                 $total += $cost;
             }
@@ -109,10 +109,11 @@ class StockDocumentService
      * The other branch confirms what arrived. Whatever is missing is booked as a loss there.
      *
      * @param  array<int, string>  $quantities  by line id
+     * @param  array<int, ?list<string>>  $serials  by line id, needed only when some pieces are missing
      */
-    public function receive(User $user, StockTransfer $transfer, array $quantities): StockTransfer
+    public function receive(User $user, StockTransfer $transfer, array $quantities, array $serials = []): StockTransfer
     {
-        return $this->finish($user, $transfer, 'received', $transfer->toBranch, 'transfer_in', function ($line) use ($quantities) {
+        return $this->finish($user, $transfer, 'received', $transfer->toBranch, 'transfer_in', $serials, function ($line) use ($quantities) {
             $quantity = $quantities[$line->id] ?? throw new ApiException('invalid_line', "Enter how much of \"$line->name\" arrived.");
             if (bccomp($quantity, $line->quantity, 3) > 0) {
                 throw new ApiException('too_many', "More \"$line->name\" than was sent.");
@@ -126,12 +127,12 @@ class StockDocumentService
     /** The goods go back on the shelf of the branch that sent them. */
     public function cancel(User $user, StockTransfer $transfer): StockTransfer
     {
-        return $this->finish($user, $transfer, 'cancelled', $transfer->branch, 'transfer_cancelled', fn ($line) => $line->quantity);
+        return $this->finish($user, $transfer, 'cancelled', $transfer->branch, 'transfer_cancelled', [], fn ($line) => $line->quantity);
     }
 
-    private function finish(User $user, StockTransfer $transfer, string $status, Branch $branch, string $movement, callable $quantityOf): StockTransfer
+    private function finish(User $user, StockTransfer $transfer, string $status, Branch $branch, string $movement, array $serials, callable $quantityOf): StockTransfer
     {
-        return DB::transaction(function () use ($user, $transfer, $status, $branch, $movement, $quantityOf) {
+        return DB::transaction(function () use ($user, $transfer, $status, $branch, $movement, $serials, $quantityOf) {
             $transfer = StockTransfer::lockForUpdate()->find($transfer->id);
             if ($transfer->status !== 'sent') {
                 throw new ApiException('invalid_status', "This transfer is already $transfer->status.");
@@ -140,18 +141,28 @@ class StockDocumentService
             $products = $this->lines->products($transfer->lines->pluck('product_id')->all());
             $this->stock->lock($branch, $products->keys()->all());
             $arrived = $sent = 0;
+            $quantities = $transfer->lines->mapWithKeys(fn ($l) => [$l->id => $quantityOf($l)]);
+            $short = $transfer->lines->filter(fn ($l) => bccomp($quantities[$l->id], $l->quantity, 3) < 0)->pluck('product_id')->flip();
+            $sentSerials = SerialService::open([['stock_transfer', $transfer->id]], ['transit'])->map->all()->all();
             foreach ($transfer->lines as $line) {
-                $quantity = $quantityOf($line);
+                $quantity = $quantities[$line->id];
+                $numbers = $serials[$line->id] ?? null;
+                if (! $numbers && ! isset($short[$line->product_id]) && isset($sentSerials[$line->product_id])) {
+                    $numbers = array_splice($sentSerials[$line->product_id], 0, (int) StockService::base($quantity, $line->factor)); // everything arrived
+                }
                 $cost = Money::toMinor($line->cost, $places);
                 $value = Money::share($cost, '0', $quantity, $line->quantity);
                 if (bccomp($quantity, '0', 3) > 0) {
-                    $this->stock->receive($branch, $products[$line->product_id], StockService::base($quantity, $line->factor), $value, $places, $movement, 'stock_transfer', $transfer->id, origins: [['stock_transfer', $transfer->id]]);
+                    $this->stock->receive($branch, $products[$line->product_id], StockService::base($quantity, $line->factor), $value, $places, $movement, 'stock_transfer', $transfer->id, origins: [['stock_transfer', $transfer->id]], serials: $numbers);
                 }
                 if ($status === 'received') {
                     $line->update(['received_quantity' => $quantity]);
                 }
                 $arrived += $value;
                 $sent += $cost;
+            }
+            if ($status === 'received') {
+                $this->stock->serials->lose($branch, 'stock_transfer', $transfer->id);
             }
             $this->lines->post($branch, $branch->company->today(), "Transfer $transfer->number $status", 'transfer_finished', $transfer->id, $places,
                 ['inventory' => $arrived, 'inventory_adjustment' => $sent - $arrived, 'goods_in_transit' => -$sent]);
@@ -170,7 +181,7 @@ class StockDocumentService
             return 0;
         }
         if ($sign < 0) {
-            return -$this->stock->issue($branch, $row['product'], ltrim($row['change'], '-'), $places, $type, 'stock_adjustment', $id, $note, batchId: $row['batch_id']);
+            return -$this->stock->issue($branch, $row['product'], ltrim($row['change'], '-'), $places, $type, 'stock_adjustment', $id, $note, batchId: $row['batch_id'], serials: $row['serials']);
         }
         $before = $row['before'];
         // Extra goods are valued at the given cost, or else like the ones already there.
@@ -178,7 +189,7 @@ class StockDocumentService
             ? Money::mulDiv(bcmul($row['change'], (string) ($row['cost'] ?? $row['product']->cost_price), 10), bcpow('10', (string) $places), 1)
             : Money::mulDiv(Money::toMinor($before['value'], $places), $row['change'], $before['quantity']);
         $batches = $this->stock->batches->read($branch, $row['product'], $row['batches'], $row['change'], 1, required: false);
-        $this->stock->receive($branch, $row['product'], $row['change'], $value, $places, $type, 'stock_adjustment', $id, $note, $batches);
+        $this->stock->receive($branch, $row['product'], $row['change'], $value, $places, $type, 'stock_adjustment', $id, $note, $batches, serials: $row['serials']);
 
         return $value;
     }

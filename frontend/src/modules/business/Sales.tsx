@@ -77,10 +77,10 @@ export function Shifts() {
   )
 }
 
-type StockRow = { id: number; sku: string; name: string; name_ar: string | null; unit: string; quantity: number; value: string; cost_price: string; reorder_level: string | null; tracks_expiry: boolean }
+type StockRow = { id: number; sku: string; name: string; name_ar: string | null; unit: string; quantity: number; value: string; cost_price: string; reorder_level: string | null; tracks_expiry: boolean; tracks_serials: boolean }
 export const movementNames: Record<string, string> = {
   opening: 'Opening stock', count: 'Stock count', damage: 'Damaged or lost', sale: 'Sale', return: 'Sales return', purchase: 'Purchase', purchase_return: 'Purchase return', receipt: 'Goods received',
-  receipt_cancelled: 'Receipt cancelled', transfer_out: 'Sent to branch', transfer_in: 'Came from branch', transfer_cancelled: 'Transfer cancelled', delivery: 'Sent to customer', delivery_cancelled: 'Delivery cancelled', revaluation: 'Price correction',
+  return_damaged: 'Returned damaged', transfer_missing: 'Missing on arrival', receipt_cancelled: 'Receipt cancelled', transfer_out: 'Sent to branch', transfer_in: 'Came from branch', transfer_cancelled: 'Transfer cancelled', delivery: 'Sent to customer', delivery_cancelled: 'Delivery cancelled', revaluation: 'Price correction',
 }
 type Movement = { batches: Batch[]; id: number; type: string; quantity: number; balance: number; value: string; note: string | null; number: string | null; user: string | null; created_at: string }
 function History({ product, branch, onClose }: { product: StockRow; branch: { id: number; name: string }; onClose: () => void }) {
@@ -112,6 +112,7 @@ export function Stock() {
   const [low, setLow] = useState(false)
   const [editing, setEditing] = useState<StockRow | null>(null)
   const [history, setHistory] = useState<StockRow | null>(null)
+  const open = useOpen()
   const every = chosen === -1
   const branch = branches.find((b) => b.id === chosen) ?? branches[0]
   if (!branch) return <PageHeader title="Stock" subtitle="What each branch has on its shelves" />
@@ -129,7 +130,7 @@ export function Stock() {
           { header: 'Quantity', cell: (r) => <span className="font-semibold">{r.quantity} <span className="font-normal text-slate-500">{r.unit}</span></span> },
           { header: 'Value at cost', cell: (r) => <span dir="ltr">{money(company.currency, r.value)}</span> },
           { header: 'Status', cell: (r) => r.quantity <= 0 ? <Badge tone="red">{t('Out of stock')}</Badge> : r.quantity <= Number(r.reorder_level ?? 0) ? <Badge tone="amber">{t('Low')}</Badge> : <Badge tone="green">{t('In stock')}</Badge> },
-          ...(every ? [] : [{ header: '', cell: (r: StockRow) => <div className="flex justify-end"><Button variant="ghost" onClick={() => setHistory(r)}>{t('History')}</Button>{me.permissions.includes('inventory.adjust') && <Button variant="ghost" onClick={() => setEditing(r)}>{t('Set quantity')}</Button>}</div> }]),
+          ...(every ? [] : [{ header: '', cell: (r: StockRow) => <div className="flex justify-end"><Button variant="ghost" onClick={() => setHistory(r)}>{t('History')}</Button>{me.permissions.includes('inventory.adjust') && <Button variant="ghost" onClick={() => (r.tracks_serials ? open('/adjustments/new') : setEditing(r))}>{t('Set quantity')}</Button>}</div> }]),
         ]} />
       {history && <History product={history} branch={branch} onClose={() => setHistory(null)} />}
       {editing && <FormSheet title="Set quantity" description={`${editing.name} · ${branch.name} · ${editing.quantity} ${editing.unit}`} onSubmit={save} onClose={() => setEditing(null)}

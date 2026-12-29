@@ -6,6 +6,7 @@ import { Button, ErrorNote, Field, Input, Select, Table } from '../../components
 import { api, readError } from '../../lib/api'
 import { amount, money, plain } from '../../lib/countries'
 import { useI18n } from '../../lib/i18n'
+import { SerialList } from '../../components/Serials'
 import { useCompany } from './data'
 import { date, Facts, Sum } from './documents'
 import { Both, PrintSheet } from './PrintSheet'
@@ -56,7 +57,7 @@ export function PriceNoteForm({ title, description, help, save: label, currency,
 type VendorNote = {
   id: number; kind: 'return' | 'note'; number: string; created_at: string; reason: string; net: string; tax: string; rounding: string; total: string; purchase_id: number; branch: string; user: string
   purchase_number: string; vendor_invoice_number: string; invoice_date: string; vendor: { name: string; vat_number: string | null }
-  lines: { id: number; name: string; name_ar: string | null; unit_name: string; quantity: string; tax_rate: string; net: string; tax: string; total: string }[]
+  lines: { id: number; name: string; name_ar: string | null; unit_name: string; quantity: string; tax_rate: string; net: string; tax: string; total: string; serials: string[] }[]
 }
 
 /** Goods sent back to a vendor, or a debit note. */
@@ -87,7 +88,7 @@ export function VendorNotePage() {
       {r && <>
         <Panel><Facts items={[['Vendor', r.vendor.name], ['For invoice', r.purchase_number], ["Vendor's invoice number", r.vendor_invoice_number], ['Date', when(r.created_at)], ['Branch', r.branch], ['Created by', r.user], ['Reason', r.reason]]} /></Panel>
         <Table rows={r.lines} columns={[
-          { header: 'Product', cell: (l) => l.name },
+          { header: 'Product', cell: (l) => <>{l.name}<SerialList serials={l.serials} /></> },
           ...(note ? [] : [{ header: 'Quantity', cell: (l: VendorNote['lines'][number]) => `${plain(l.quantity)} ${l.unit_name}` }]),
           { header: 'Tax', cell: (l) => <span dir="ltr">{cash(l.tax)}</span> },
           { header: 'Total', cell: (l) => <span dir="ltr" className="font-medium">{cash(l.total)}</span> },

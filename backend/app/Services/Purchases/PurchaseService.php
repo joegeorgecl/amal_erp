@@ -123,7 +123,7 @@ class PurchaseService
                 }
                 $this->lines->checkWhole($line->unit_id, $line->name, $input['quantity']);
                 $cost = Money::toMinor($line->net, $places) + ($recoverable ? 0 : Money::toMinor($line->tax, $places));
-                $rows[] = ['line' => $line, 'quantity' => $input['quantity'], 'cost' => Money::share($cost, $from, $to, $line->quantity), 'batches' => $input['batches'] ?? null];
+                $rows[] = ['line' => $line, 'quantity' => $input['quantity'], 'cost' => Money::share($cost, $from, $to, $line->quantity), 'batches' => $input['batches'] ?? null, 'serials' => $input['serials'] ?? null];
             }
             $total = array_sum(array_column($rows, 'cost'));
             $products = $this->lines->products($ordered->pluck('product_id')->all());
@@ -137,7 +137,7 @@ class PurchaseService
                 $receipt->lines()->create([...$line->only('company_id', 'product_id', 'unit_id', 'name', 'name_ar', 'unit_name', 'factor'),
                     'purchase_order_line_id' => $line->id, 'quantity' => $row['quantity'], 'cost' => Money::fromMinor($row['cost'], $places)]);
                 $batches = $this->stock->batches->read($branch, $products[$line->product_id], $row['batches'], $row['quantity'], $line->factor);
-                $this->stock->receive($branch, $products[$line->product_id], StockService::base($row['quantity'], $line->factor), $row['cost'], $places, 'receipt', 'goods_receipt', $receipt->id, batches: $batches);
+                $this->stock->receive($branch, $products[$line->product_id], StockService::base($row['quantity'], $line->factor), $row['cost'], $places, 'receipt', 'goods_receipt', $receipt->id, batches: $batches, serials: $row['serials']);
             }
             $this->lines->post($branch, $branch->company->today(), "Goods received $receipt->number", 'goods_receipt', $receipt->id, $places, ['inventory' => $total, 'goods_received' => -$total]);
             AuditLog::record('created', $receipt, null, $receipt->only('number', 'value'), $branch->company_id, $branch->id);
@@ -248,7 +248,7 @@ class PurchaseService
                     $entry['cost_of_goods_sold'] += $cost - $expected - $toStock;
                 } else {
                     $batches = $this->stock->batches->read($branch, $line['product'], $line['batches'] ?? null, $line['quantity'], $line['factor']);
-                    $this->stock->receive($branch, $line['product'], $base, $cost, $places, 'purchase', 'purchase', $purchase->id, batches: $batches);
+                    $this->stock->receive($branch, $line['product'], $base, $cost, $places, 'purchase', 'purchase', $purchase->id, batches: $batches, serials: $line['serials'] ?? null);
                     $entry['inventory'] += $cost;
                 }
                 if ($price > 0) {
@@ -345,7 +345,7 @@ class PurchaseService
                 $part = fn (string $column) => ($done->lowered ?? false)
                     ? Money::shareOfRest(Money::toMinor($line->$column, $places), Money::signed($done->$column, $places), $from, $to, $line->quantity)
                     : Money::share(Money::toMinor($line->$column, $places), $from, $to, $line->quantity);
-                $row = ['line' => $line, 'quantity' => $input['quantity'], 'net' => $part('net'), 'tax' => $part('tax')];
+                $row = ['line' => $line, 'quantity' => $input['quantity'], 'net' => $part('net'), 'tax' => $part('tax'), 'serials' => $input['serials'] ?? null];
                 $net += $row['net'];
                 $tax += $row['tax'];
                 $rows[] = $row;
@@ -365,7 +365,7 @@ class PurchaseService
             foreach ($rows as $row) {
                 $line = $row['line'];
                 $cost = $this->stock->issue($branch, $products[$line->product_id], StockService::base($row['quantity'], $line->factor), $places, 'purchase_return', 'purchase_return', $return->id,
-                    origin: $purchase->goods_receipt_id ? ['goods_receipt', $purchase->goods_receipt_id] : ['purchase', $purchase->id]);
+                    origin: $purchase->goods_receipt_id ? ['goods_receipt', $purchase->goods_receipt_id] : ['purchase', $purchase->id], serials: $row['serials']);
                 $issued += $cost;
                 $return->lines()->create(['purchase_id' => $purchase->id, 'purchase_line_id' => $line->id, 'quantity' => $row['quantity'],
                     'net' => $money($row['net']), 'tax' => $money($row['tax']), 'total' => $money($row['net'] + $row['tax']), 'cost' => $money($cost)]);

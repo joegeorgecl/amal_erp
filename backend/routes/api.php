@@ -22,6 +22,7 @@ use App\Http\Controllers\Tenant\RoleController;
 use App\Http\Controllers\Tenant\SaleController;
 use App\Http\Controllers\Tenant\SalesDocumentController;
 use App\Http\Controllers\Tenant\SalesInvoiceController;
+use App\Http\Controllers\Tenant\SerialController;
 use App\Http\Controllers\Tenant\StockController;
 use App\Http\Controllers\Tenant\VoucherController;
 use App\Http\Middleware\EnsureAccountActive;
@@ -157,6 +158,9 @@ Route::middleware(ResolveTenant::class)->group(function () {
             Route::get('stock/products', [StockController::class, 'products']);
             Route::get('stock/expiry', [StockController::class, 'expiry']);
             Route::post('stock/expiry', [StockController::class, 'setExpiry']);
+            Route::get('serials', [SerialController::class, 'index']);
+            Route::get('serials/available', [SerialController::class, 'available']);
+            Route::get('serials/{id}', [SerialController::class, 'show'])->whereNumber('id');
             Route::get('stock/{id}/movements', [StockController::class, 'movements'])->whereNumber('id');
             Route::get('stock-adjustments', [StockController::class, 'adjustments']);
             Route::post('stock-adjustments', [StockController::class, 'storeAdjustment']);

@@ -105,7 +105,7 @@ class PosController extends Controller
                 // The delivery charge can be sold at the till once it has a price of its own.
                 ->where(fn ($q) => $q->whereNull('system_key')->orWhereHas('units', fn ($u) => $u->where('selling_price', '>', 0)))->orderBy('name')->get()
                 ->map(fn (Product $p) => [
-                    'id' => $p->id, 'sku' => $p->sku, 'name' => $p->name, 'name_ar' => $p->name_ar, 'category_id' => $p->category_id, 'family_id' => $p->family_id, 'variant' => $p->variant, 'includes_tax' => $p->price_includes_tax,
+                    'id' => $p->id, 'sku' => $p->sku, 'name' => $p->name, 'name_ar' => $p->name_ar, 'category_id' => $p->category_id, 'family_id' => $p->family_id, 'variant' => $p->variant, 'includes_tax' => $p->price_includes_tax, 'tracks_serials' => $p->tracks_serials,
                     'tax_rate' => (string) $p->taxGroup->getRawOriginal('rate'), 'stock' => $p->type === 'stock' ? (float) bcsub($stock[$p->id] ?? '0', $expired[$p->id] ?? '0', 6) : null,
                     'units' => $p->units->map(fn ($u) => [
                         'id' => $u->id, 'name' => $u->unit->name, 'name_ar' => $u->unit->name_ar, 'factor' => $u->factor, 'decimals' => $u->unit->allows_decimals,
@@ -139,7 +139,7 @@ class PosController extends Controller
         $shift = $this->requireShift($request, 'sales.hold');
         $data = $request->validate([
             'label' => 'nullable|string|max:100', 'cart.customer' => 'nullable|array', 'cart.discount' => 'nullable|string|max:20', 'cart.lines' => 'required|array|min:1|max:300',
-            'cart.lines.*.product_unit_id' => 'required|integer', 'cart.lines.*.quantity' => 'required|string|max:20', 'cart.lines.*.discount' => 'nullable|string|max:20',
+            'cart.lines.*.product_unit_id' => 'required|integer', 'cart.lines.*.quantity' => 'required|string|max:20', 'cart.lines.*.discount' => 'nullable|string|max:20', 'cart.lines.*.serials' => 'nullable|array|max:1000', 'cart.lines.*.serials.*' => 'required|string|max:60',
         ]);
         $bill = HeldBill::create(['company_id' => $shift->company_id, 'branch_id' => $shift->branch_id, 'user_id' => $request->user()->id, 'label' => $data['label'] ?? null, 'cart' => $data['cart']]);
 

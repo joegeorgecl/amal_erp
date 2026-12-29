@@ -26,7 +26,7 @@ class SalesForm
         $held = DB::table('stock_balances')->where('branch_id', $branchId)->whereIn('product_id', $products->pluck('id'))->pluck('quantity', 'product_id');
 
         return $products->map(fn (Product $p) => [
-            ...$p->only('id', 'sku', 'name', 'name_ar'), 'tax_rate' => $p->taxGroup->rate, 'includes_tax' => $p->price_includes_tax,
+            ...$p->only('id', 'sku', 'name', 'name_ar', 'tracks_serials'), 'tax_rate' => $p->taxGroup->rate, 'includes_tax' => $p->price_includes_tax,
             // Expired goods are still on the shelf, but cannot be sold.
             'stock' => $p->type === 'stock' ? (float) bcsub($held[$p->id] ?? '0', $expired[$p->id] ?? '0', 6) : null,
             'units' => $p->units->map(fn ($u) => [

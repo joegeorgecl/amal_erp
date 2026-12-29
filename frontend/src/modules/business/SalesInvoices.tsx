@@ -4,6 +4,7 @@ import { useParams, useSearchParams } from 'react-router'
 import { DocForm, DocPage, Panel, PrintAction, SaveButtons, useOpen } from '../../components/DocPage'
 import { FormSheet } from '../../components/FormSheet'
 import { Badge, Button, ErrorNote, Field, Input, Select, Switch, Table } from '../../components/ui'
+import { chosenPayload, chosenReady, pieces, SerialFields, SerialList } from '../../components/Serials'
 import { api, readError } from '../../lib/api'
 import { amount, money, plain } from '../../lib/countries'
 import { useI18n } from '../../lib/i18n'
@@ -142,7 +143,7 @@ export function ReturnPage() {
       {r && <>
         <Panel><Facts items={[['Customer', r.sale.customer.name], ['For invoice', r.sale.number], ['Date', when(r.returned_at)], ['Branch', r.sale.branch.name], ['Created by', r.user], ['Reason', r.reason]]} /></Panel>
         <Table rows={r.lines} columns={[
-          { header: 'Product', cell: (l) => <><p>{l.name}</p>{l.name_ar && <p className="text-xs text-slate-500"><bdi>{l.name_ar}</bdi></p>}</> },
+          { header: 'Product', cell: (l) => <><p>{l.name}</p>{l.name_ar && <p className="text-xs text-slate-500"><bdi>{l.name_ar}</bdi></p>}<SerialList serials={l.serials} /></> },
           ...(r.kind === 'note' ? [] : [{ header: 'Quantity', cell: (l: ReturnDetail['lines'][number]) => `${plain(l.quantity)} ${l.unit_name}` }]),
           { header: 'Tax', cell: (l) => <span dir="ltr">{cash(l.tax)}</span> },
           { header: 'Total', cell: (l) => <span dir="ltr" className="font-medium">{cash(l.total)}</span> },
@@ -189,7 +190,7 @@ export function SalePage({ base }: { base: string }) {
       </>}>
       <Panel><Facts items={[['Customer', sale.customer.name], ['VAT number', sale.customer.vat_number], ['Date', when(sale.sold_at)], ['Pay before', sale.due_date && date(sale.due_date)], ['Branch', sale.branch.name], ['Salesperson', sale.salesperson], ['Created by', sale.cashier], ["Customer's order number", sale.reference], ['Order', sale.document_number], ['Delivery note', sale.delivery_number], ['Note', sale.note]]} /></Panel>
       <Table rows={sale.lines} columns={[
-        { header: 'Product', cell: (l) => <><p>{l.name}</p>{l.name_ar && <p className="text-xs text-slate-500"><bdi>{l.name_ar}</bdi></p>}</> },
+        { header: 'Product', cell: (l) => <><p>{l.name}</p>{l.name_ar && <p className="text-xs text-slate-500"><bdi>{l.name_ar}</bdi></p>}<SerialList serials={l.serials} /></> },
         { header: 'Quantity', cell: (l) => <>{plain(l.quantity)} {l.unit_name}{Number(l.returned) > 0 && <p className="text-xs text-red-600">{t('Returned')}: {plain(l.returned)}</p>}</> },
         { header: 'Price', cell: (l) => <span dir="ltr">{cash(l.unit_price)}</span> },
         { header: 'Discount', cell: (l) => <span dir="ltr">{cash(l.discount)}</span> },
@@ -226,16 +227,19 @@ function ReturnGoods({ sale, onClose }: { sale: SaleDetail; onClose: () => void 
   const [restock, setRestock] = useState(true)
   const [reason, setReason] = useState('')
   const [method, setMethod] = useState<Method>(sale.is_invoice ? 'bank' : 'cash')
+  const [serials, setSerials] = useState<Record<number, string[]>>({})
   const lines = sale.lines.filter((l) => Number(quantities[l.id]) > 0)
+  const need = (l: SaleDetail['lines'][number]) => pieces(quantities[l.id], l.factor)
+  const numbered = lines.filter((l) => l.serials_out.length > 0)
   // For display only. The server works out the exact refund.
   const refund = lines.reduce((s, l) => s + ((Number(l.total) - Number(l.credited)) * Number(quantities[l.id])) / (Number(l.quantity) - Number(l.returned)), 0)
   const save = useMutation({
-    mutationFn: async (print: boolean) => ({ print, id: (await api.post<{ id: number }>(`sales/${sale.id}/returns`, { uuid, reason, method, lines: lines.map((l) => ({ sale_line_id: l.id, quantity: quantities[l.id], restock })) })).data.id }),
+    mutationFn: async (print: boolean) => ({ print, id: (await api.post<{ id: number }>(`sales/${sale.id}/returns`, { uuid, reason, method, lines: lines.map((l) => ({ sale_line_id: l.id, quantity: quantities[l.id], restock, serials: chosenPayload(serials[l.id], need(l), l.serials_out) })) })).data.id }),
     onSuccess: async ({ id, print }) => { await client.invalidateQueries(); open(`/sales-returns/${id}`, print) },
   })
   const left = (l: SaleDetail['lines'][number]) => Math.round((Number(l.quantity) - Number(l.returned)) * 1000) / 1000
   return (
-    <DocPage title="Return goods" description={`${sale.number} · ${sale.customer.name}`} onClose={onClose} actions={<SaveButtons form="return" label="Save return" disabled={!lines.length || save.isPending} />}>
+    <DocPage title="Return goods" description={`${sale.number} · ${sale.customer.name}`} onClose={onClose} actions={<SaveButtons form="return" label="Save return" disabled={!lines.length || numbered.some((l) => !chosenReady(serials[l.id], need(l), l.serials_out)) || save.isPending} />}>
       <DocForm id="return" dirty={lines.length > 0 && !save.isSuccess} onSave={(print) => save.mutate(print)}>
         <ErrorNote message={save.error ? readError(save.error).message : undefined} />
         <Table rows={sale.lines} columns={[
@@ -245,6 +249,7 @@ function ReturnGoods({ sale, onClose }: { sale: SaleDetail; onClose: () => void 
           { header: 'Return now', cell: (l) => <Input type="number" min={0} max={left(l)} step="any" disabled={left(l) <= 0} placeholder="0" aria-label={`${t('Quantity')} ${l.name}`} className="w-28!" value={quantities[l.id] ?? ''} onChange={(e) => setQuantities((q) => ({ ...q, [l.id]: e.target.value }))} /> },
           { header: 'Total', cell: (l) => <span dir="ltr">{money(sale.company.currency, l.total)}</span> },
         ]} />
+        {numbered.map((l) => <Panel key={l.id} title={`${t('Serial numbers that come back')} · ${l.name}`}><SerialFields name={l.name} choices={l.serials_out} value={serials[l.id]} need={need(l)} onChange={(s) => setSerials((all) => ({ ...all, [l.id]: s }))} /></Panel>)}
         <div className="grid items-start gap-6 lg:grid-cols-2">
           <Panel>
             <div className="space-y-4">

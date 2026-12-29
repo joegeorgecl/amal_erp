@@ -10,7 +10,8 @@ import { useI18n } from '../../lib/i18n'
 import { unscale } from '../pos/cart'
 import { livePayments } from './accounting'
 import { useCompany, useMe } from './data'
-import { BranchField, date, dueAfter, emptyPricing, Facts, PricingEditor, Sum, today, useBranchChoice, usePricing, VendorField, type Pricing } from './documents'
+import { pieces, SerialFields, SerialList } from '../../components/Serials'
+import { BranchField, date, dueAfter, emptyPricing, Facts, piecesOf, PricingEditor, serialsReady, Sum, today, useBranchChoice, usePricing, VendorField, type Pricing } from './documents'
 import { PriceNoteForm } from './PriceNote'
 import { Both, PrintSheet } from './PrintSheet'
 import type { Receipt } from './PurchaseOrders'
@@ -22,7 +23,7 @@ type PurchaseRow = { id: number; number: string; vendor_invoice_number: string; 
 type Purchase = {
   id: number; number: string; vendor_invoice_number: string; invoice_date: string; due_date: string | null; discount: string; net: string; tax: string; rounding: string; total: string; due: string; tax_recoverable: boolean
   note: string | null; vendor: { id: number; name: string }; branch: string; user: string; receipt_number: string | null
-  lines: { id: number; name: string; unit_name: string; quantity: string; unit_price: string; total: string; returned: string; credited: string; batches: Batch[] }[]
+  lines: { id: number; name: string; unit_name: string; quantity: string; unit_price: string; total: string; returned: string; credited: string; batches: Batch[]; factor: number; tracks_serials: boolean; serials: string[]; serials_here: string[] }[]
   charges: { id: number; name: string; tax_rate: string; net: string; tax: string; total: string }[]
   payments: { id: number; method: 'cash' | 'bank'; amount: string; paid_on: string; reference: string | null; voucher_id: number | null }[]
   returns: { id: number; kind: 'return' | 'note'; number: string; created_at: string; reason: string; total: string }[]
@@ -99,12 +100,12 @@ function PurchaseForm({ receipt, onClose, onSaved }: { receipt?: Receipt; onClos
     mutationFn: async (print: boolean) => ({ print, id: (await api.post<Purchase>('purchases', {
       ...pricing.payload, uuid, branch_id: branchId, ...(receipt ? { goods_receipt_id: receipt.id } : { vendor_id: vendor }), vendor_invoice_number: number, invoice_date: invoiceDate, due_date: dueDate || null,
       rounding: pricing.value.rounding || '0', charges: pricing.charges, ...(method && { payment: { method, amount: paid || total } }),
-      lines: pricing.value.lines.map((l) => ({ ...(receipt ? { goods_receipt_line_id: l.key } : { product_unit_id: l.unit, quantity: l.quantity, batches: l.product.tracks_expiry ? batchPayload(l.batches) : undefined }), unit_price: l.price, discount: l.discount || '0' })),
+      lines: pricing.value.lines.map((l) => ({ ...(receipt ? { goods_receipt_line_id: l.key } : { product_unit_id: l.unit, quantity: l.quantity, batches: l.product.tracks_expiry ? batchPayload(l.batches) : undefined, serials: l.product.tracks_serials ? l.serials : undefined }), unit_price: l.price, discount: l.discount || '0' })),
     })).data.id }),
     onSuccess: async (p) => { await client.invalidateQueries(); onSaved(p.id, p.print) },
   })
   const error = save.error ? readError(save.error) : null
-  const dated = !!receipt || pricing.value.lines.every((l) => !l.product.tracks_expiry || batchesReady(l.batches, l.quantity))
+  const dated = !!receipt || pricing.value.lines.every((l) => (!l.product.tracks_expiry || batchesReady(l.batches, l.quantity)) && serialsReady(l))
   return (
     <DocPage title={receipt ? 'Enter vendor invoice' : 'New Purchase'} description={receipt && `${receipt.number} · ${receipt.vendor.name}`} onClose={onClose} actions={<SaveButtons form="purchase" label={receipt ? 'Save invoice' : 'Save and add to stock'} disabled={!pricing.ready || !dated || !vendor || !number || save.isPending} />}>
       <DocForm id="purchase" dirty={!save.isSuccess && (pricing.value !== first || !!number || vendor !== (receipt?.vendor.id ?? 0))} onSave={(print) => save.mutate(print)}>
@@ -114,7 +115,7 @@ function PurchaseForm({ receipt, onClose, onSaved }: { receipt?: Receipt; onClos
           <Field label="Vendor's invoice number" required error={error?.fields.vendor_invoice_number}>{(id) => <Input id={id} required maxLength={60} value={number} onChange={(e) => setNumber(e.target.value)} />}</Field>
           <Field label="Invoice date" required error={error?.fields.invoice_date}>{(id) => <Input id={id} type="date" required max={today()} value={invoiceDate} onChange={(e) => setInvoiceDate(e.target.value)} />}</Field>
         </div></Panel>
-        <PricingEditor pricing={pricing} branchId={branchId} locked={!!receipt} invoice detail={(l, change) => !receipt && l.product.tracks_expiry && <BatchFields name={l.product.name} value={l.batches} total={l.quantity} onChange={(batches) => change({ batches })} />} />
+        <PricingEditor pricing={pricing} branchId={branchId} locked={!!receipt} invoice detail={(l, change) => receipt ? null : l.product.tracks_serials ? <SerialFields name={l.product.name} value={l.serials} need={piecesOf(l)} onChange={(serials) => change({ serials })} /> : l.product.tracks_expiry && <BatchFields name={l.product.name} value={l.batches} total={l.quantity} onChange={(batches) => change({ batches })} />} />
         <Panel title="Payment"><div className="grid gap-4 sm:grid-cols-3">
           {can('purchases.pay') && <Field label="Payment" hint={method === 'cash' ? t("Not from a cashier's drawer") : undefined}>{(id) => (
             <Select id={id} value={method} onChange={(e) => setMethod(e.target.value)}><option value="">{t('Pay later')}</option>{Object.entries(methods).map(([k, v]) => <option key={k} value={k}>{t(v)}</option>)}</Select>
@@ -156,7 +157,7 @@ export function PurchasePage() {
       {p && <>
         <Panel><Facts items={[['Vendor', p.vendor.name], ["Vendor's invoice number", p.vendor_invoice_number], ['Invoice date', date(p.invoice_date)], ['Pay before', p.due_date && date(p.due_date)], ['Branch', p.branch], ['Goods Received', p.receipt_number], ['Created by', p.user]]} /></Panel>
         <Table rows={p.lines} columns={[
-          { header: 'Product', cell: (l) => <>{l.name}<BatchList batches={l.batches} /></> },
+          { header: 'Product', cell: (l) => <>{l.name}<BatchList batches={l.batches} /><SerialList serials={l.serials} /></> },
           { header: 'Quantity', cell: (l) => <>{plain(l.quantity)} {l.unit_name}{Number(l.returned) > 0 && <p className="text-xs text-red-600">{t('Returned')}: {plain(l.returned)}</p>}</> },
           { header: 'Price', cell: (l) => cash(l.unit_price) },
           { header: 'Total', cell: (l) => cash(l.total) },
@@ -203,16 +204,19 @@ function ReturnForm({ purchase, onClose }: { purchase: Purchase; onClose: () => 
   const [uuid] = useState(() => crypto.randomUUID())
   const [quantities, setQuantities] = useState<Record<number, string>>({})
   const [reason, setReason] = useState('')
+  const [serials, setSerials] = useState<Record<number, string[]>>({})
   const lines = purchase.lines.filter((l) => Number(quantities[l.id]) > 0)
+  const numbered = lines.filter((l) => l.tracks_serials)
+  const need = (l: Purchase['lines'][number]) => pieces(quantities[l.id], l.factor)
   const left = (l: Purchase['lines'][number]) => Math.round((Number(l.quantity) - Number(l.returned)) * 1000) / 1000
   // For display only. The server works out the exact amount.
   const credit = lines.reduce((s, l) => s + ((Number(l.total) - Number(l.credited)) * Number(quantities[l.id])) / (Number(l.quantity) - Number(l.returned)), 0)
   const save = useMutation({
-    mutationFn: () => api.post(`purchases/${purchase.id}/returns`, { uuid, reason, lines: lines.map((l) => ({ purchase_line_id: l.id, quantity: quantities[l.id] })) }),
+    mutationFn: () => api.post(`purchases/${purchase.id}/returns`, { uuid, reason, lines: lines.map((l) => ({ purchase_line_id: l.id, quantity: quantities[l.id], serials: l.tracks_serials ? serials[l.id] : undefined })) }),
     onSuccess: async () => { await client.invalidateQueries(); onClose() },
   })
   return (
-    <DocPage title="Return goods" description={`${purchase.number} · ${purchase.vendor.name}`} onClose={onClose} actions={<SaveButtons form="preturn" label="Save return" print={false} disabled={!lines.length || !reason || save.isPending} />}>
+    <DocPage title="Return goods" description={`${purchase.number} · ${purchase.vendor.name}`} onClose={onClose} actions={<SaveButtons form="preturn" label="Save return" print={false} disabled={!lines.length || !reason || numbered.some((l) => (serials[l.id]?.length ?? 0) !== need(l)) || save.isPending} />}>
       <DocForm id="preturn" dirty={lines.length > 0 && !save.isSuccess} onSave={() => save.mutate()}>
         <ErrorNote message={save.error ? readError(save.error).message : undefined} />
         <p className="text-sm text-slate-600">{t('The goods leave your stock and you owe the vendor less.')}</p>
@@ -222,6 +226,7 @@ function ReturnForm({ purchase, onClose }: { purchase: Purchase; onClose: () => 
           { header: 'Can be returned', cell: (l) => left(l) },
           { header: 'Return now', cell: (l) => <Input type="number" min={0} max={left(l)} step="any" disabled={left(l) <= 0} placeholder="0" className="w-28!" aria-label={`${t('Quantity')} ${l.name}`} value={quantities[l.id] ?? ''} onChange={(e) => setQuantities((q) => ({ ...q, [l.id]: e.target.value }))} /> },
         ]} />
+        {numbered.map((l) => <Panel key={l.id} title={`${t('Serial numbers that go back')} · ${l.name}`}><SerialFields name={l.name} value={serials[l.id]} need={need(l)} suggestions={l.serials_here} onChange={(s) => setSerials((all) => ({ ...all, [l.id]: s }))} /></Panel>)}
         <Field label="Reason" required>{(id) => <Input id={id} required maxLength={255} value={reason} onChange={(e) => setReason(e.target.value)} />}</Field>
         <div className="ms-auto w-full max-w-sm"><Sum strong label="Total" value={money(company.currency, credit)} /></div>
       </DocForm>

@@ -6,6 +6,7 @@ import { Badge, Button, ErrorNote, Field, Input, Table } from '../../components/
 import { api, readError } from '../../lib/api'
 import { amount, money, plain } from '../../lib/countries'
 import { useI18n } from '../../lib/i18n'
+import { pieces, SerialFields, SerialList } from '../../components/Serials'
 import { useCompany, useMe } from './data'
 import { date, Facts, Sum } from './documents'
 import { Both, PrintSheet } from './PrintSheet'
@@ -20,8 +21,8 @@ const words = {
 type Row = { id: number; number: string; document_date: string; target_date: string | null; reference: string | null; total: string; customer: string; branch: string; user: string; status: string }
 type Party = { id: number; name: string; name_ar: string | null; vat_number: string | null; mobile: string | null; building_number: string | null; street: string | null; district: string | null; city: string | null; postal_code: string | null }
 type Document = Omit<Row, 'customer'> & {
-  type: Type; note: string | null; terms: string | null; salesperson: string; discount: string; net: string; tax: string; created_at: string; source_id: number | null; source_number: string | null; customer: Party
-  lines: { id: number; name: string; name_ar: string | null; unit_name: string; quantity: string; unit_price: string; discount: string; tax_rate: string; price_includes_tax: boolean; net: string; tax: string; total: string; done: string }[]
+  type: Type; branch_id: number; note: string | null; terms: string | null; salesperson: string; discount: string; net: string; tax: string; created_at: string; source_id: number | null; source_number: string | null; customer: Party
+  lines: { id: number; name: string; name_ar: string | null; unit_name: string; quantity: string; unit_price: string; discount: string; tax_rate: string; price_includes_tax: boolean; net: string; tax: string; total: string; done: string; product_id: number; factor: number; tracks_serials: boolean }[]
   deliveries: { id: number; number: string; created_at: string; status: string }[]
   sales: { id: number; number: string; total: string; sold_at: string }[]
   can: Record<'edit' | 'order' | 'invoice' | 'deliver' | 'cancel' | 'close', boolean>
@@ -149,13 +150,16 @@ function SendGoods({ order, onClose }: { order: Document; onClose: () => void })
   const [quantities, setQuantities] = useState<Record<number, string>>(() => Object.fromEntries(left.map((l) => [l.id, String(l.left)])))
   const [driver, setDriver] = useState('')
   const [note, setNote] = useState('')
+  const [serials, setSerials] = useState<Record<number, string[]>>({})
   const lines = left.filter((l) => Number(quantities[l.id]) > 0)
+  const numbered = lines.filter((l) => l.tracks_serials)
+  const need = (l: { id: number; factor: number }) => pieces(quantities[l.id], l.factor)
   const save = useMutation({
-    mutationFn: async (print: boolean) => ({ print, id: (await api.post<{ id: number }>(`sales-documents/${order.id}/deliveries`, { uuid, driver: driver || null, note: note || null, lines: lines.map((l) => ({ line_id: l.id, quantity: quantities[l.id] })) })).data.id }),
+    mutationFn: async (print: boolean) => ({ print, id: (await api.post<{ id: number }>(`sales-documents/${order.id}/deliveries`, { uuid, driver: driver || null, note: note || null, lines: lines.map((l) => ({ line_id: l.id, quantity: quantities[l.id], serials: l.tracks_serials ? serials[l.id] : undefined })) })).data.id }),
     onSuccess: async ({ id, print }) => { await client.invalidateQueries(); open(`/deliveries/${id}`, print) },
   })
   return (
-    <DocPage title="Send goods" description={`${order.number} · ${order.customer.name}`} onClose={onClose} actions={<SaveButtons form="send" label="Save delivery note" disabled={!lines.length || save.isPending} />}>
+    <DocPage title="Send goods" description={`${order.number} · ${order.customer.name}`} onClose={onClose} actions={<SaveButtons form="send" label="Save delivery note" disabled={!lines.length || numbered.some((l) => (serials[l.id]?.length ?? 0) !== need(l)) || save.isPending} />}>
       <DocForm id="send" dirty={!save.isSuccess} onSave={(print) => save.mutate(print)}>
         <ErrorNote message={save.error ? readError(save.error).message : undefined} />
         <p className="text-sm text-slate-600">{t('Enter what leaves the shop now. You can send the rest later. The invoice is made from the delivery note.')}</p>
@@ -165,6 +169,7 @@ function SendGoods({ order, onClose }: { order: Document; onClose: () => void })
           { header: 'Still to send', cell: (l) => l.left },
           { header: 'Send now', cell: (l) => <Input type="number" min={0} max={l.left} step="any" className="w-28!" aria-label={`${t('Quantity')} ${l.name}`} value={quantities[l.id]} onChange={(e) => setQuantities((q) => ({ ...q, [l.id]: e.target.value }))} /> },
         ]} />
+        {numbered.map((l) => <Panel key={l.id} title={`${t('Serial numbers')} · ${l.name}`}><SerialFields name={l.name} branchId={order.branch_id} productId={l.product_id} value={serials[l.id]} need={need(l)} onChange={(s) => setSerials((all) => ({ ...all, [l.id]: s }))} /></Panel>)}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Driver or vehicle">{(id) => <Input id={id} maxLength={100} value={driver} onChange={(e) => setDriver(e.target.value)} />}</Field>
           <Field label="Note">{(id) => <Input id={id} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />}</Field>
@@ -195,7 +200,7 @@ export function Deliveries() {
   )
 }
 
-type Delivery = Omit<DeliveryRow, 'customer'> & { note: string | null; reference: string | null; sales_document_id: number; sale_id: number | null; customer: Party; lines: { id: number; name: string; name_ar: string | null; unit_name: string; quantity: string }[]; can: { cancel: boolean; invoice: boolean } }
+type Delivery = Omit<DeliveryRow, 'customer'> & { note: string | null; reference: string | null; sales_document_id: number; sale_id: number | null; customer: Party; lines: { id: number; name: string; name_ar: string | null; unit_name: string; quantity: string; serials: string[] }[]; can: { cancel: boolean; invoice: boolean } }
 export function DeliveryPage() {
   const id = Number(useParams().id)
   const { t } = useI18n()
@@ -216,7 +221,7 @@ export function DeliveryPage() {
       <ErrorNote message={error || cancel.error ? readError(error ?? cancel.error).message : undefined} />
       {d && <>
         <Panel><Facts items={[['Customer', d.customer.name], ['Date', when(d.created_at)], ['Order', d.order_number], ['Invoice', d.sale_number], ['Branch', d.branch], ['Driver or vehicle', d.driver], ['Created by', d.user], ['Note', d.note]]} /></Panel>
-        <Table rows={d.lines} columns={[{ header: 'Product', cell: (l) => <><p>{l.name}</p>{l.name_ar && <p className="text-xs text-slate-500"><bdi>{l.name_ar}</bdi></p>}</> }, { header: 'Quantity', cell: (l) => `${plain(l.quantity)} ${l.unit_name}` }]} />
+        <Table rows={d.lines} columns={[{ header: 'Product', cell: (l) => <><p>{l.name}</p>{l.name_ar && <p className="text-xs text-slate-500"><bdi>{l.name_ar}</bdi></p>}<SerialList serials={l.serials} /></> }, { header: 'Quantity', cell: (l) => `${plain(l.quantity)} ${l.unit_name}` }]} />
       </>}
     </DocPage>
   )

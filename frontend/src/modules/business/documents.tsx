@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, Search, Trash2 } from 'lucide-react'
 import { Fragment, useState, type ReactNode } from 'react'
 import { Button, Field, Input, Select, Switch } from '../../components/ui'
+import { pieces } from '../../components/Serials'
 import { api } from '../../lib/api'
 import { amount, decimalsOf, plain } from '../../lib/countries'
 import { useI18n } from '../../lib/i18n'
@@ -10,8 +11,11 @@ import { useAll, useBranches, useCompany } from './data'
 import type { Batch, BatchInput } from './Expiry'
 
 export type PickUnit = { id: number; name: string; factor: number; barcode?: string | null; is_base?: boolean; selling_price?: string; wholesale_price?: string | null }
-export type PickProduct = { id: number; name: string; name_ar: string | null; sku?: string; cost_price?: string; tax_rate: number; includes_tax?: boolean; stock?: number | null; tracks_expiry?: boolean; batches?: Batch[]; units: PickUnit[] }
-export type DocLine = { key: number; product: PickProduct; unit: number; quantity: string; price: string; discount: string; batches?: BatchInput[]; batch?: number }
+export type PickProduct = { id: number; name: string; name_ar: string | null; sku?: string; cost_price?: string; tax_rate: number; includes_tax?: boolean; stock?: number | null; tracks_expiry?: boolean; tracks_serials?: boolean; batches?: Batch[]; units: PickUnit[] }
+export type DocLine = { key: number; product: PickProduct; unit: number; quantity: string; price: string; discount: string; batches?: BatchInput[]; batch?: number; serials?: string[] }
+/** How many single pieces a line is, for products with serial numbers. */
+export const piecesOf = (l: DocLine) => pieces(l.quantity, l.product.units.find((u) => u.id === l.unit)?.factor)
+export const serialsReady = (l: DocLine) => !l.product.tracks_serials || (l.serials?.length ?? 0) === piecesOf(l)
 
 export const today = () => new Date().toLocaleDateString('en-CA')
 export const date = (v: string | null) => (v ? <span dir="ltr">{v.slice(0, 10).split('-').reverse().join('/')}</span> : '–')

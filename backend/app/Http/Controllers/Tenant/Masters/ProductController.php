@@ -9,6 +9,7 @@ use App\Models\Tenant\Company;
 use App\Models\Tenant\InventoryMovement;
 use App\Models\Tenant\Product;
 use App\Models\Tenant\ProductUnit;
+use App\Models\Tenant\Unit;
 use App\Services\Access\AccessControl;
 use App\Services\Access\Scope;
 use App\Services\Companies\Sequence;
@@ -58,6 +59,8 @@ class ProductController extends MasterController
             'tax_group_id' => ['required', 'integer', $this->ref('tax_groups', $companyId)],
             'price_includes_tax' => 'required|boolean',
             'tracks_expiry' => 'sometimes|boolean',
+            'tracks_serials' => 'sometimes|boolean',
+            'warranty_months' => 'nullable|integer|min:0|max:600',
             'cost_price' => 'nullable|numeric|min:0|max:999999999|decimal:0,4',
             'reorder_level' => 'nullable|numeric|min:0|max:999999999|decimal:0,3',
             'units' => 'required|array|min:1|max:10',
@@ -83,6 +86,14 @@ class ProductController extends MasterController
         }
         if (count($base) !== 1 || (float) $base[0]['factor'] !== 1.0) {
             throw ValidationException::withMessages(['units' => 'Choose exactly one basic unit, with a quantity of 1.']);
+        }
+        if ($data['tracks_serials'] ?? $record?->tracks_serials) {
+            if ($data['tracks_expiry'] ?? $record?->tracks_expiry) {
+                throw ValidationException::withMessages(['tracks_serials' => 'A product can have serial numbers or an expiry date, not both.']);
+            }
+            if ($data['type'] !== 'stock' || Unit::whereKey($base[0]['unit_id'])->value('allows_decimals')) {
+                throw ValidationException::withMessages(['tracks_serials' => 'Serial numbers need a stock product that is counted in whole pieces.']);
+            }
         }
         if ($record?->system_key && $data['type'] !== 'service') {
             throw ValidationException::withMessages(['type' => 'The delivery charge is always a service.']);

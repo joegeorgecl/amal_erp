@@ -9,6 +9,7 @@ use App\Models\Tenant\SaleReturn;
 use App\Models\Tenant\Shift;
 use App\Services\Access\AccessControl;
 use App\Services\Access\Scope;
+use App\Services\Inventory\SerialService;
 use App\Services\Sales\SaleService;
 use App\Support\ApiException;
 use Illuminate\Database\Eloquent\Builder;
@@ -99,7 +100,7 @@ class SaleController extends Controller
             'uuid' => 'required|uuid', 'shift_id' => 'required|integer', 'customer_id' => 'nullable|integer',
             'discount' => ['nullable', ...$amount], 'expected_total' => ['required', ...$amount],
             'lines' => 'required|array|min:1|max:300', 'lines.*.product_unit_id' => 'required|integer',
-            'lines.*.quantity' => 'required|numeric|gt:0|max:100000|decimal:0,3', 'lines.*.discount' => ['nullable', ...$amount],
+            'lines.*.quantity' => 'required|numeric|gt:0|max:100000|decimal:0,3', 'lines.*.discount' => ['nullable', ...$amount], ...SerialService::RULES,
             'payments' => 'present|array|max:10', 'payments.*.method' => 'required|in:cash,card,bank,credit', 'payments.*.amount' => ['required', ...$amount],
         ]);
         $this->stringify($data, ['discount', 'expected_total']);
@@ -130,7 +131,7 @@ class SaleController extends Controller
         $data = $request->validate([
             'uuid' => 'required|uuid', 'reason' => 'required|string|max:255', 'method' => 'required|in:cash,card,bank',
             'lines' => 'required|array|min:1|max:300', 'lines.*.sale_line_id' => 'required|integer|distinct',
-            'lines.*.quantity' => 'required|numeric|gt:0|max:100000|decimal:0,3', 'lines.*.restock' => 'required|boolean',
+            'lines.*.quantity' => 'required|numeric|gt:0|max:100000|decimal:0,3', 'lines.*.restock' => 'required|boolean', ...SerialService::RULES,
         ]);
         foreach ($data['lines'] as &$line) {
             $this->stringify($line, ['quantity']);
@@ -183,9 +184,11 @@ class SaleController extends Controller
     {
         $return = SaleReturn::with(['lines.line', 'payments', 'user:id,name'])->whereHas('sale', fn ($q) => $this->visible($request, $q, anyCompany: true))->findOrFail($id);
 
+        $serials = SerialService::onLines($return->lines->sortBy('id')->map->line, SerialService::of('sale_return', $return->id));
+
         return response()->json([
             ...$return->only('id', 'kind', 'number', 'returned_at', 'reason', 'net', 'tax', 'total'), 'user' => $return->user->name, 'sale' => $this->present($return->sale, $request),
-            'lines' => $return->lines->sortBy('id')->values()->map(fn ($l) => [...$l->line->only('name', 'name_ar', 'unit_name', 'unit_price', 'tax_rate', 'exemption_reason'), ...$l->only('id', 'quantity', 'net', 'tax', 'total')]),
+            'lines' => $return->lines->sortBy('id')->values()->map(fn ($l) => [...$l->line->only('name', 'name_ar', 'unit_name', 'unit_price', 'tax_rate', 'exemption_reason'), ...$l->only('id', 'quantity', 'net', 'tax', 'total'), 'serials' => $serials[$l->sale_line_id]]),
             'refunds' => $return->payments->map(fn ($p) => ['method' => $p->method, 'amount' => ltrim($p->amount, '-')]),
         ]);
     }
@@ -210,6 +213,9 @@ class SaleController extends Controller
         $gone = DB::table('sale_return_lines')->where('sale_id', $sale->id)->groupBy('sale_line_id')->selectRaw('sale_line_id, sum(quantity) AS quantity, sum(total) AS total')->get()->keyBy('sale_line_id');
         $at = Scope::branch($sale->branch);
         $user = $request->user();
+        $origins = [['sale', $sale->id], ...($sale->delivery_id ? [['delivery', $sale->delivery_id]] : [])];
+        $serials = SerialService::onLines($sale->lines, SerialService::of(...end($origins)));
+        $out = SerialService::open($origins);
         $due = bcadd((string) $sale->payments()->where('method', 'credit')->sum('amount'), '0', 3);
 
         return [
@@ -222,6 +228,7 @@ class SaleController extends Controller
             'lines' => $sale->lines->map(fn ($l) => [
                 ...$l->only('id', 'name', 'name_ar', 'unit_name', 'quantity', 'unit_price', 'discount', 'price_includes_tax', 'tax_rate', 'tax_category', 'exemption_reason', 'net', 'tax', 'total'),
                 'returned' => $gone[$l->id]->quantity ?? '0', 'credited' => $gone[$l->id]->total ?? '0',
+                'factor' => (float) $l->factor, 'serials' => $serials[$l->id], 'serials_out' => $out[$l->product_id] ?? [],
             ]),
             'payments' => collect($this->methods($sale))->map(fn ($amount, $method) => ['method' => $method, 'amount' => $amount])->values(),
             'received' => $sale->payments->where('method', '!=', 'credit')->map->only('id', 'method', 'amount', 'paid_on', 'reference', 'voucher_id')->values(),

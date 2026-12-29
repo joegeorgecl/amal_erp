@@ -3,18 +3,19 @@ import { useState } from 'react'
 import { useParams } from 'react-router'
 import { DocForm, DocPage, Panel, PrintAction, SaveButtons, useOpen } from '../../components/DocPage'
 import { Badge, Button, ErrorNote, Field, Input, Select, Table } from '../../components/ui'
+import { chosenPayload, chosenReady, pieces, SerialFields, SerialList } from '../../components/Serials'
 import { api, readError } from '../../lib/api'
 import { amount, money, plain } from '../../lib/countries'
 import { useI18n } from '../../lib/i18n'
 import { scale } from '../pos/cart'
 import { useCompany, useMe } from './data'
-import { addLine, BranchField, Facts, LineTable, ProductPicker, useBranchChoice, type DocLine } from './documents'
+import { addLine, BranchField, Facts, LineTable, piecesOf, ProductPicker, serialsReady, useBranchChoice, type DocLine } from './documents'
 import { BatchFields, batchesReady, batchPayload, BatchSelect } from './Expiry'
 import { Both, PrintSheet } from './PrintSheet'
 import { Records, when } from './Sales'
 
 type TransferRow = { id: number; number: string; created_at: string; status: string; value: string; from: string; to: string }
-type Transfer = TransferRow & { finished_at: string | null; note: string | null; user: string; can_receive: boolean; can_cancel: boolean; lines: { id: number; name: string; unit_name: string; quantity: string; received_quantity: string | null }[] }
+type Transfer = TransferRow & { finished_at: string | null; note: string | null; user: string; can_receive: boolean; can_cancel: boolean; lines: { id: number; name: string; unit_name: string; quantity: string; received_quantity: string | null; factor: number; serials: string[]; serials_sent: string[] }[] }
 
 function TransferBadge({ status }: { status: string }) {
   const { t } = useI18n()
@@ -56,10 +57,10 @@ export function NewTransfer() {
   const [lines, setLines] = useState<DocLine[]>([])
   const [note, setNote] = useState('')
   const save = useMutation({
-    mutationFn: async (print: boolean) => ({ print, id: (await api.post<Transfer>('stock-transfers', { uuid, branch_id: from, to_branch_id: to, note: note || null, lines: lines.map((l) => ({ product_unit_id: l.unit, quantity: l.quantity })) })).data.id }),
+    mutationFn: async (print: boolean) => ({ print, id: (await api.post<Transfer>('stock-transfers', { uuid, branch_id: from, to_branch_id: to, note: note || null, lines: lines.map((l) => ({ product_unit_id: l.unit, quantity: l.quantity, serials: l.serials })) })).data.id }),
     onSuccess: async (r) => { await client.invalidateQueries(); open(`/transfers/${r.id}`, r.print) },
   })
-  const ready = to > 0 && lines.length > 0 && lines.every((l) => scale(l.quantity, 3) > 0n)
+  const ready = to > 0 && lines.length > 0 && lines.every((l) => scale(l.quantity, 3) > 0n && serialsReady(l))
   return (
     <DocPage title="New Transfer" onClose={() => open('/transfers')} actions={<SaveButtons form="transfer" label="Send goods" disabled={!ready || save.isPending} />}>
       <DocForm id="transfer" dirty={lines.length > 0 && !save.isSuccess} onSave={(print) => save.mutate(print)}>
@@ -70,7 +71,7 @@ export function NewTransfer() {
           <Field label="To" required>{(id) => <Select id={id} required value={to || ''} onChange={(e) => setTo(Number(e.target.value))}><option value="">{t('Select…')}</option>{others.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</Select>}</Field>
         </div></Panel>
         <ProductPicker branchId={from} onPick={(p, u) => setLines((l) => addLine(l, p, u))} />
-        <LineTable lines={lines} setLines={setLines} cells={[{ header: 'In stock', cell: (l) => <span className={tooMany(l) ? 'font-semibold text-red-600' : ''}>{l.product.stock}</span> }]} />
+        <LineTable lines={lines} setLines={setLines} detail={(l, change) => l.product.tracks_serials && <SerialFields name={l.product.name} branchId={from} productId={l.product.id} value={l.serials} need={piecesOf(l)} onChange={(serials) => change({ serials })} />} cells={[{ header: 'In stock', cell: (l) => <span className={tooMany(l) ? 'font-semibold text-red-600' : ''}>{l.product.stock}</span> }]} />
         <Field label="Note">{(id) => <Input id={id} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />}</Field>
       </DocForm>
     </DocPage>
@@ -84,9 +85,11 @@ export function TransferPage() {
   const { t } = useI18n()
   const client = useQueryClient()
   const [arrived, setArrived] = useState<Record<number, string>>({})
+  const [came, setCame] = useState<Record<number, string[]>>({})
+  const count = (l: Transfer['lines'][number]) => pieces(arrived[l.id] ?? l.quantity, l.factor)
   const { data: r, error } = useQuery({ queryKey: ['stock-transfer', id], queryFn: async () => (await api.get<Transfer>(`stock-transfers/${id}`)).data })
   const act = useMutation({
-    mutationFn: (action: 'receive' | 'cancel') => api.post(`stock-transfers/${id}/${action}`, action === 'receive' ? { lines: r!.lines.map((l) => ({ id: l.id, quantity: arrived[l.id] ?? l.quantity })) } : {}),
+    mutationFn: (action: 'receive' | 'cancel') => api.post(`stock-transfers/${id}/${action}`, action === 'receive' ? { lines: r!.lines.map((l) => ({ id: l.id, quantity: arrived[l.id] ?? l.quantity, serials: Number(arrived[l.id] ?? l.quantity) < Number(l.quantity) ? chosenPayload(came[l.id], count(l), l.serials_sent) : undefined })) } : {}),
     onSettled: () => client.invalidateQueries(),
   })
   const missing = r?.can_receive && r.lines.some((l) => Number(arrived[l.id] ?? l.quantity) < Number(l.quantity))
@@ -95,13 +98,14 @@ export function TransferPage() {
       <PrintAction auto><PrintSheet title="Stock Transfer" number={r.number} facts={[['Date', when(r.created_at)], ['From', r.from], ['To', r.to], ['Created by', r.user]]} note={r.note} sign={['Sent by', 'Received by']}
         rows={r.lines} columns={[{ header: 'Product', cell: (l) => <Both line={l} /> }, { header: 'Sent', cell: (l) => `${plain(l.quantity)} ${l.unit_name}`, number: true }, { header: 'Arrived', cell: (l) => (l.received_quantity === null ? '' : plain(l.received_quantity)), number: true }]} /></PrintAction>
       {r.can_cancel && <Button variant="danger" disabled={act.isPending} onClick={() => confirm(t('Cancel this transfer? The goods go back to the branch that sent them.')) && act.mutate('cancel')}>{t('Cancel transfer')}</Button>}
-      {r.can_receive && <Button variant="primary" disabled={act.isPending || r.lines.some((l) => arrived[l.id] === '')} onClick={() => act.mutate('receive')}>{t('Confirm arrival')}</Button>}
+      {r.can_receive && <Button variant="primary" disabled={act.isPending || r.lines.some((l) => arrived[l.id] === '' || (Number(arrived[l.id] ?? l.quantity) < Number(l.quantity) && !chosenReady(came[l.id], count(l), l.serials_sent)))} onClick={() => act.mutate('receive')}>{t('Confirm arrival')}</Button>}
     </>}>
       <ErrorNote message={error || act.error ? readError(error ?? act.error).message : undefined} />
       {r && <>
         <Panel><Facts items={[['From', r.from], ['To', r.to], ['Date', when(r.created_at)], ['Received', r.status === 'received' && r.finished_at ? when(r.finished_at) : null], ['Created by', r.user], ['Note', r.note]]} /></Panel>
         <Table rows={r.lines} columns={[
-          { header: 'Product', cell: (l) => l.name },
+          { header: 'Product', cell: (l) => <>{l.name}<SerialList serials={l.serials} />
+            {r.can_receive && !!l.serials_sent.length && arrived[l.id] !== '' && Number(arrived[l.id] ?? l.quantity) < Number(l.quantity) && count(l) > 0 && <div className="mt-2 space-y-1"><p className="text-xs font-semibold">{t('Which ones arrived?')}</p><SerialFields name={l.name} choices={l.serials_sent} value={came[l.id]} need={count(l)} onChange={(s) => setCame((c) => ({ ...c, [l.id]: s }))} /></div>}</> },
           { header: 'Sent', cell: (l) => `${plain(l.quantity)} ${l.unit_name}` },
           { header: 'Arrived', cell: (l) => r.can_receive
             ? <Input type="number" min={0} max={Number(l.quantity)} step="any" className="w-28!" aria-label={`${t('Arrived')} ${l.name}`} value={arrived[l.id] ?? plain(l.quantity)} onChange={(e) => setArrived((a) => ({ ...a, [l.id]: e.target.value }))} />
@@ -116,7 +120,7 @@ export function TransferPage() {
 const kinds = { opening: 'Opening stock (first time)', count: 'Stock count', damage: 'Damaged or lost' }
 type Kind = keyof typeof kinds
 type AdjustmentRow = { id: number; number: string; created_at: string; type: Kind; value: string; note: string | null; lines_count: number; branch: string; user: string }
-type Adjustment = AdjustmentRow & { lines: { id: number; name: string; unit_name: string; before: number; after: number; value: string }[] }
+type Adjustment = AdjustmentRow & { lines: { id: number; name: string; unit_name: string; before: number; after: number; value: string; serials: string[] }[] }
 export function Adjustments() {
   const { t } = useI18n()
   const { can } = useMe()
@@ -146,15 +150,16 @@ export function NewAdjustment() {
   const [lines, setLines] = useState<DocLine[]>([])
   const [note, setNote] = useState('')
   const save = useMutation({
-    mutationFn: async (print: boolean) => ({ print, id: (await api.post<Adjustment>('stock-adjustments', { uuid, branch_id: branchId, type, note: note || null, lines: lines.map((l) => ({ product_id: l.product.id, quantity: l.quantity, batches: added(l) ? batchPayload(l.batches) : undefined, batch_id: (type === 'damage' && l.batch) || undefined, unit_cost: type === 'damage' || l.price === '' ? null : l.price })) })).data.id }),
+    mutationFn: async (print: boolean) => ({ print, id: (await api.post<Adjustment>('stock-adjustments', { uuid, branch_id: branchId, type, note: note || null, lines: lines.map((l) => ({ product_id: l.product.id, quantity: l.quantity, batches: added(l) ? batchPayload(l.batches) : undefined, batch_id: (type === 'damage' && l.batch) || undefined, serials: l.product.tracks_serials ? l.serials : undefined, unit_cost: type === 'damage' || l.price === '' ? null : l.price })) })).data.id }),
     onSuccess: async (a) => { await client.invalidateQueries(); open(`/adjustments/${a.id}`, a.print) },
   })
   const after = (l: DocLine) => Math.round((type === 'damage' ? (l.product.stock ?? 0) - Number(l.quantity) : Number(l.quantity)) * 1000) / 1000
+  const moved = (l: DocLine) => (l.product.tracks_serials && l.quantity !== '' ? Math.abs(after(l) - (l.product.stock ?? 0)) : 0)
   // Goods that are added can have an expiry date; without one they are listed under "Without a date".
   const added = (l: DocLine) => (l.product.tracks_expiry && type !== 'damage' ? Math.max(0, Math.round((after(l) - (l.product.stock ?? 0)) * 1000) / 1000) : 0)
   const hints = { opening: 'Enter the quantity you have now and what one basic unit cost you.', count: 'Enter the quantity you counted on the shelf. The system corrects the difference.', damage: 'Enter how many are damaged or lost. They are taken out of stock.' }
   return (
-    <DocPage title="New Adjustment" onClose={() => open('/adjustments')} actions={<SaveButtons form="adjustment" label="Save" disabled={!lines.length || lines.some((l) => l.quantity === '' || (added(l) > 0 && !batchesReady(l.batches, String(added(l)), false))) || save.isPending} />}>
+    <DocPage title="New Adjustment" onClose={() => open('/adjustments')} actions={<SaveButtons form="adjustment" label="Save" disabled={!lines.length || lines.some((l) => l.quantity === '' || (added(l) > 0 && !batchesReady(l.batches, String(added(l)), false)) || (l.product.tracks_serials && (l.serials?.length ?? 0) > moved(l))) || save.isPending} />}>
       <DocForm id="adjustment" dirty={lines.length > 0 && !save.isSuccess} onSave={(print) => save.mutate(print)}>
         <ErrorNote message={save.error ? readError(save.error).message : undefined} />
         <Panel><div className="grid gap-4 sm:grid-cols-2">
@@ -163,7 +168,10 @@ export function NewAdjustment() {
         </div></Panel>
         {/* Counted in basic units, so every product appears once. */}
         <ProductPicker branchId={branchId} onPick={(p) => setLines((l) => { const base = p.units.find((u) => u.is_base) ?? p.units[0]; return addLine(l, { ...p, units: [base] }, base) })} />
-        <LineTable lines={lines} setLines={setLines} detail={(l, change) => added(l) > 0 ? <BatchFields past required={false} name={l.product.name} value={l.batches} total={String(added(l))} onChange={(batches) => change({ batches })} />
+        <LineTable lines={lines} setLines={setLines} detail={(l, change) => moved(l) > 0 || l.serials?.length ? <div className="space-y-1">
+            <p className="text-xs text-slate-600">{t(after(l) > (l.product.stock ?? 0) ? 'Serial numbers of the goods you are adding. You can leave them out and enter each number when you sell it.' : 'Serial numbers of the goods that are gone.')}</p>
+            <SerialFields optional name={l.product.name} branchId={after(l) > (l.product.stock ?? 0) ? undefined : branchId} productId={l.product.id} value={l.serials} need={moved(l)} onChange={(serials) => change({ serials })} /></div>
+          : added(l) > 0 ? <BatchFields past required={false} name={l.product.name} value={l.batches} total={String(added(l))} onChange={(batches) => change({ batches })} />
           : type === 'damage' && !!l.product.batches?.length && <BatchSelect name={l.product.name} batches={l.product.batches} value={l.batch ?? 0} onChange={(batch) => change({ batch })} />} cells={[
           { header: 'In the system', cell: (l) => l.product.stock },
           { header: 'New quantity', cell: (l) => <span className={after(l) < 0 ? 'font-semibold text-red-600' : 'font-semibold'}>{after(l)}</span> },
@@ -192,7 +200,7 @@ export function AdjustmentPage() {
       {a && <>
         <Panel><Facts items={[['Reason', t(kinds[a.type])], ['Branch', a.branch], ['Date', when(a.created_at)], ['Created by', a.user], ['Note', a.note]]} /></Panel>
         <Table rows={a.lines} columns={[
-          { header: 'Product', cell: (l) => l.name }, { header: 'Before', cell: (l) => `${l.before} ${l.unit_name}` }, { header: 'After', cell: (l) => l.after },
+          { header: 'Product', cell: (l) => <>{l.name}<SerialList serials={l.serials} /></> }, { header: 'Before', cell: (l) => `${l.before} ${l.unit_name}` }, { header: 'After', cell: (l) => l.after },
           { header: 'Change in value', cell: (l) => <span dir="ltr" className={Number(l.value) < 0 ? 'text-red-600' : ''}>{money(company.currency, l.value)}</span> },
         ]} />
       </>}

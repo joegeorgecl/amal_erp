@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\DB;
 /** The only way to change stock. Call inside a transaction. Goods are valued at their average cost per branch. */
 class StockService
 {
-    public function __construct(public readonly BatchService $batches) {}
+    public function __construct(public readonly BatchService $batches, public readonly SerialService $serials) {}
 
     /** Locks the balances in a fixed order, so two sales of the same goods queue up instead of deadlocking. */
     public function lock(Branch $branch, array $productIds): void
@@ -45,8 +45,9 @@ class StockService
      *
      * @param  ?array{0: string, 1: int}  $origin  the document that brought these goods, when they go back
      * @param  ?int  $batchId  take only goods of this batch
+     * @param  ?list<string>  $serials  which pieces, for products with serial numbers
      */
-    public function issue(Branch $branch, Product $product, string $quantity, int $places, string $type, string $sourceType, ?int $sourceId, ?string $note = null, ?array $origin = null, ?int $batchId = null): int
+    public function issue(Branch $branch, Product $product, string $quantity, int $places, string $type, string $sourceType, ?int $sourceId, ?string $note = null, ?array $origin = null, ?int $batchId = null, ?array $serials = null): int
     {
         $this->lock($branch, [$product->id]);
         $balance = $this->balance($branch, $product->id);
@@ -57,6 +58,7 @@ class StockService
         $value = Money::toMinor($balance['value'], $places);
         // The last piece takes whatever value is left, so empty shelves are worth exactly nothing.
         $cost = bccomp($quantity, $balance['quantity'], 6) === 0 ? $value : min($value, Money::mulDiv($value, $quantity, $balance['quantity']));
+        $this->serials->issue($branch, $product, $quantity, $balance['quantity'], $type, $sourceType, $sourceId, $serials);
         $batches = $this->batches->take($branch, $product, $quantity, $balance['quantity'], $type, [$origin ?? [$sourceType, $sourceId]], $batchId);
         $this->batches->record($this->move($branch, $product->id, $type, '-'.$quantity, -$cost, $places, $sourceType, $sourceId, $note), $batches);
 
@@ -66,11 +68,13 @@ class StockService
     /**
      * @param  list<array{batch_id: int, quantity: string}>  $batches  of new goods, from BatchService::read()
      * @param  list<array{0: string, 1: int}>  $origins  the documents these goods left with, when they come back
+     * @param  ?list<string>  $serials
      */
-    public function receive(Branch $branch, Product $product, string $quantity, int $value, int $places, string $type, string $sourceType, ?int $sourceId, ?string $note = null, array $batches = [], array $origins = []): InventoryMovement
+    public function receive(Branch $branch, Product $product, string $quantity, int $value, int $places, string $type, string $sourceType, ?int $sourceId, ?string $note = null, array $batches = [], array $origins = [], ?array $serials = null): InventoryMovement
     {
         $this->lock($branch, [$product->id]);
         $movement = $this->move($branch, $product->id, $type, $quantity, $value, $places, $sourceType, $sourceId, $note);
+        $this->serials->receive($branch, $product, $quantity, $type, $sourceType, $sourceId, $serials, $origins);
         $this->batches->record($movement, $batches ?: $this->batches->restore($product, $quantity, $origins));
 
         return $movement;

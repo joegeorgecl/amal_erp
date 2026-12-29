@@ -148,7 +148,7 @@ class SalesDocumentService
             foreach ($data['lines'] as $input) {
                 $line = $ordered[$input['line_id']];
                 $product = $products[$line->product_id];
-                $cost = $product->type === 'stock' ? $this->stock->issue($branch, $product, StockService::base($input['quantity'], $line->factor), $places, 'delivery', 'delivery', $delivery->id) : 0;
+                $cost = $product->type === 'stock' ? $this->stock->issue($branch, $product, StockService::base($input['quantity'], $line->factor), $places, 'delivery', 'delivery', $delivery->id, serials: $input['serials'] ?? null) : 0;
                 $total += $cost;
                 $delivery->lines()->create([...$line->only('company_id', 'product_id', 'unit_id', 'name', 'name_ar', 'unit_name', 'factor'), 'quantity' => $input['quantity'], 'cost' => Money::fromMinor($cost, $places)]);
             }
