@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { useParams } from 'react-router'
+import { useParams, useSearchParams } from 'react-router'
 import { DocForm, DocPage, Panel, PrintAction, SaveButtons, useOpen } from '../../components/DocPage'
 import { Badge, Button, ErrorNote, Field, Input, Select, Table } from '../../components/ui'
 import { chosenPayload, chosenReady, pieces, SerialFields, SerialList } from '../../components/Serials'
@@ -9,15 +9,15 @@ import { amount, money, plain } from '../../lib/countries'
 import { useI18n } from '../../lib/i18n'
 import { scale } from '../pos/cart'
 import { useCompany, useMe } from './data'
-import { addLine, BranchField, Facts, LineTable, piecesOf, ProductPicker, serialsReady, useBranchChoice, type DocLine } from './documents'
+import { addLine, BranchField, Facts, LineTable, piecesOf, ProductPicker, serialsReady, useBranchChoice, type DocLine, type PickProduct } from './documents'
 import { BatchFields, batchesReady, batchPayload, BatchSelect } from './Expiry'
 import { Both, PrintSheet } from './PrintSheet'
 import { Records, when } from './Sales'
 
 type TransferRow = { id: number; number: string; created_at: string; status: string; value: string; from: string; to: string }
-type Transfer = TransferRow & { finished_at: string | null; note: string | null; user: string; can_receive: boolean; can_cancel: boolean; lines: { id: number; name: string; unit_name: string; quantity: string; received_quantity: string | null; factor: number; serials: string[]; serials_sent: string[] }[] }
+type Transfer = TransferRow & { stock_request_id: number | null; request_number: string | null; finished_at: string | null; note: string | null; user: string; can_receive: boolean; can_cancel: boolean; lines: { id: number; name: string; unit_name: string; quantity: string; received_quantity: string | null; factor: number; serials: string[]; serials_sent: string[] }[] }
 
-function TransferBadge({ status }: { status: string }) {
+export function TransferBadge({ status }: { status: string }) {
   const { t } = useI18n()
   return <Badge tone={status === 'sent' ? 'amber' : status === 'received' ? 'green' : 'red'}>{t(status === 'sent' ? 'On the way' : status === 'received' ? 'Received' : 'Cancelled')}</Badge>
 }
@@ -42,36 +42,59 @@ export function Transfers() {
 
 const tooMany = (l: DocLine) => Number(l.quantity) * (l.product.units.find((u) => u.id === l.unit)?.factor ?? 1) > (l.product.stock ?? 0)
 
+/** All branches of the company, by name, also those the user does not work in. */
+export function useDestinations(branch: number) {
+  const { company } = useCompany()
+  const { data: all } = useQuery({ queryKey: ['branches', 'destinations', company.id], queryFn: async () => (await api.get<{ data: { id: number; name: string }[] }>('stock-transfers/destinations', { params: { company_id: company.id } })).data.data })
+  return { all, others: all?.filter((b) => b.id !== branch) ?? [] }
+}
+
+/** What another branch asked for and did not get yet. `unit` is null when it cannot be sent any more. */
+type Asked = { id: number; number: string; note: string | null; from_id: number; from: string; to_id: number; to: string; lines: { product: PickProduct; unit: number | null; name: string; quantity: string }[] }
+
 export function NewTransfer() {
+  const id = Number(useSearchParams()[0].get('request'))
+  const { t } = useI18n()
+  const { data, error } = useQuery({ queryKey: ['stock-request', id, 'form'], enabled: id > 0, gcTime: 0, staleTime: Infinity, queryFn: async () => (await api.get<Asked>(`stock-requests/${id}/form`)).data })
+  if (error) return <ErrorNote message={readError(error).message} />
+  if (id && !data) return <p className="p-6 text-sm text-slate-500">{t('Loading…')}</p>
+  return <TransferForm key={id} asked={id ? data : undefined} />
+}
+
+function TransferForm({ asked }: { asked?: Asked }) {
   const open = useOpen()
   const { t } = useI18n()
-  const { company } = useCompany()
   const client = useQueryClient()
   const [uuid] = useState(() => crypto.randomUUID())
   const choice = useBranchChoice()
-  const from = choice.branch?.id ?? 0
-  const { data } = useQuery({ queryKey: ['branches', 'destinations', company.id], queryFn: async () => (await api.get<{ data: { id: number; name: string }[] }>('stock-transfers/destinations', { params: { company_id: company.id } })).data.data })
-  const others = data?.filter((b) => b.id !== from) ?? []
+  const from = asked?.from_id ?? choice.branch?.id ?? 0
+  const { all: data, others } = useDestinations(from)
   const [chosen, setTo] = useState(0)
-  const to = others.some((b) => b.id === chosen) ? chosen : 0
-  const [lines, setLines] = useState<DocLine[]>([])
+  const to = asked?.to_id ?? (others.some((b) => b.id === chosen) ? chosen : 0)
+  const [start] = useState<DocLine[]>(() => asked?.lines.flatMap((l, i) => (l.unit === null ? [] : [{ key: -i - 1, product: { ...l.product, units: l.product.units.filter((u) => u.id === l.unit) }, unit: l.unit, quantity: plain(l.quantity), price: '', discount: '' }])) ?? [])
+  const [lines, setLines] = useState(start)
+  const gone = asked?.lines.filter((l) => l.unit === null).map((l) => l.name) ?? []
   const [note, setNote] = useState('')
   const save = useMutation({
-    mutationFn: async (print: boolean) => ({ print, id: (await api.post<Transfer>('stock-transfers', { uuid, branch_id: from, to_branch_id: to, note: note || null, lines: lines.map((l) => ({ product_unit_id: l.unit, quantity: l.quantity, serials: l.serials })) })).data.id }),
+    mutationFn: async (print: boolean) => ({ print, id: (await api.post<Transfer>('stock-transfers', { uuid, branch_id: from, to_branch_id: to, stock_request_id: asked?.id, note: note || null, lines: lines.map((l) => ({ product_unit_id: l.unit, quantity: l.quantity, serials: l.serials })) })).data.id }),
     onSuccess: async (r) => { await client.invalidateQueries(); open(`/transfers/${r.id}`, r.print) },
   })
   const ready = to > 0 && lines.length > 0 && lines.every((l) => scale(l.quantity, 3) > 0n && serialsReady(l))
   return (
-    <DocPage title="New Transfer" onClose={() => open('/transfers')} actions={<SaveButtons form="transfer" label="Send goods" disabled={!ready || save.isPending} />}>
-      <DocForm id="transfer" dirty={lines.length > 0 && !save.isSuccess} onSave={(print) => save.mutate(print)}>
+    <DocPage title="New Transfer" description={asked?.number} onClose={() => open(asked ? `/stock-requests/${asked.id}` : '/transfers')} actions={<SaveButtons form="transfer" label="Send goods" disabled={!ready || save.isPending} />}>
+      <DocForm id="transfer" dirty={lines !== start && !save.isSuccess} onSave={(print) => save.mutate(print)}>
         <ErrorNote message={save.error ? readError(save.error).message : undefined} />
+        {gone.length > 0 && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">{t('No longer available')}: {gone.join(', ')}</p>}
         {data && data.length < 2 && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">{t('You need at least two branches to transfer goods.')}</p>}
-        <Panel><div className="grid gap-4 sm:grid-cols-2">
+        {asked ? <Panel>
+          <Facts items={[['From', asked.from], ['To', asked.to], ['Stock request', asked.number], ['Note', asked.note]]} />
+          <p className="mt-3 text-sm text-slate-500">{t('You can send less. The rest stays on the request.')}</p>
+        </Panel> : <Panel><div className="grid gap-4 sm:grid-cols-2">
           <BranchField choice={choice} label="From" disabled={lines.length > 0} />
           <Field label="To" required>{(id) => <Select id={id} required value={to || ''} onChange={(e) => setTo(Number(e.target.value))}><option value="">{t('Select…')}</option>{others.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</Select>}</Field>
-        </div></Panel>
-        <ProductPicker branchId={from} onPick={(p, u) => setLines((l) => addLine(l, p, u))} />
-        <LineTable lines={lines} setLines={setLines} detail={(l, change) => l.product.tracks_serials && <SerialFields name={l.product.name} branchId={from} productId={l.product.id} value={l.serials} need={piecesOf(l)} onChange={(serials) => change({ serials })} />} cells={[{ header: 'In stock', cell: (l) => <span className={tooMany(l) ? 'font-semibold text-red-600' : ''}>{l.product.stock}</span> }]} />
+        </div></Panel>}
+        {!asked && <ProductPicker branchId={from} onPick={(p, u) => setLines((l) => addLine(l, p, u))} />}
+        <LineTable lines={lines} setLines={setLines} detail={(l, change) => l.product.tracks_serials && <SerialFields name={l.product.name} branchId={from} productId={l.product.id} value={l.serials} need={piecesOf(l)} onChange={(serials) => change({ serials })} />} cells={[...(asked ? [{ header: 'Asked for', cell: (l: DocLine) => plain(asked.lines[-l.key - 1].quantity) }] : []), { header: 'In stock', cell: (l) => <span className={tooMany(l) ? 'font-semibold text-red-600' : ''}>{l.product.stock}</span> }]} />
         <Field label="Note">{(id) => <Input id={id} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />}</Field>
       </DocForm>
     </DocPage>
@@ -102,7 +125,7 @@ export function TransferPage() {
     </>}>
       <ErrorNote message={error || act.error ? readError(error ?? act.error).message : undefined} />
       {r && <>
-        <Panel><Facts items={[['From', r.from], ['To', r.to], ['Date', when(r.created_at)], ['Received', r.status === 'received' && r.finished_at ? when(r.finished_at) : null], ['Created by', r.user], ['Note', r.note]]} /></Panel>
+        <Panel><Facts items={[['From', r.from], ['To', r.to], ['Date', when(r.created_at)], ['Received', r.status === 'received' && r.finished_at ? when(r.finished_at) : null], ['Stock request', r.stock_request_id && <button type="button" className="font-mono text-teal-700 hover:underline" onClick={() => open(`/stock-requests/${r.stock_request_id}`)}>{r.request_number}</button>], ['Created by', r.user], ['Note', r.note]]} /></Panel>
         <Table rows={r.lines} columns={[
           { header: 'Product', cell: (l) => <>{l.name}<SerialList serials={l.serials} />
             {r.can_receive && !!l.serials_sent.length && arrived[l.id] !== '' && Number(arrived[l.id] ?? l.quantity) < Number(l.quantity) && count(l) > 0 && <div className="mt-2 space-y-1"><p className="text-xs font-semibold">{t('Which ones arrived?')}</p><SerialFields name={l.name} choices={l.serials_sent} value={came[l.id]} need={count(l)} onChange={(s) => setCame((c) => ({ ...c, [l.id]: s }))} /></div>}</> },

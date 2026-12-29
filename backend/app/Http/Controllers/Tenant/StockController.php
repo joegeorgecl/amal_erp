@@ -11,6 +11,7 @@ use App\Models\Tenant\StockTransfer;
 use App\Services\Access\AccessControl;
 use App\Services\Accounting\TradeReports;
 use App\Services\Inventory\BatchService;
+use App\Services\Inventory\ProductPicks;
 use App\Services\Inventory\SerialService;
 use App\Services\Inventory\StockDocumentService;
 use App\Services\Inventory\StockService;
@@ -127,23 +128,17 @@ class StockController extends DocumentController
     }
 
     /** Products to put on an order, invoice, transfer or adjustment. */
-    public function products(Request $request): JsonResponse
+    public function products(Request $request, ProductPicks $picks): JsonResponse
     {
         $branch = Branch::find($request->validate(['branch_id' => 'required|integer'])['branch_id']);
         $user = $request->user();
         if (! $branch || ! collect(['purchases.manage', 'inventory.transfer', 'inventory.adjust'])->contains(fn ($p) => $this->can($user, $p, $branch))) {
             $this->access->deny();
         }
-        $rows = Product::with(['units.unit', 'taxGroup'])->where(['products.company_id' => $branch->company_id, 'type' => 'stock', 'is_active' => true])
+        $rows = Product::where(['products.company_id' => $branch->company_id, 'type' => 'stock', 'is_active' => true])
             ->where(fn (Builder $q) => $this->matches($q, $this->search($request)))->orderBy('name')->orderBy('id')->limit(20)->get();
-        $held = DB::table('stock_balances')->where('branch_id', $branch->id)->whereIn('product_id', $rows->pluck('id'))->pluck('quantity', 'product_id');
 
-        $batches = $this->stock->batches->held($branch->id, $rows->where('tracks_expiry', true)->pluck('id')->all())->groupBy('product_id');
-
-        return response()->json(['data' => $rows->map(fn (Product $p) => [
-            ...$p->only('id', 'sku', 'name', 'name_ar', 'cost_price', 'tracks_expiry', 'tracks_serials'), 'batches' => ($batches[$p->id] ?? collect())->map(fn ($b) => ['id' => $b->batch_id, 'number' => $b->number, 'expiry_date' => $b->expiry_date, 'quantity' => (float) $b->quantity]), 'tax_rate' => $p->taxGroup->rate, 'stock' => (float) ($held[$p->id] ?? 0),
-            'units' => $p->units->map(fn ($u) => [...$u->only('id', 'factor', 'barcode', 'is_base'), 'name' => $u->unit->name, 'allows_decimals' => $u->unit->allows_decimals]),
-        ])]);
+        return response()->json(['data' => $picks->present($rows, $branch)]);
     }
 
     /** Everything that went in or out of one product in one branch. */
@@ -250,7 +245,7 @@ class StockController extends DocumentController
     {
         $from = $this->branch($request, 'inventory.transfer');
         $data = $this->strings($request->validate([
-            'uuid' => 'required|uuid', 'to_branch_id' => 'required|integer|different:branch_id', 'note' => 'nullable|string|max:500', 'lines' => 'required|array|min:1|max:300',
+            'uuid' => 'required|uuid', 'to_branch_id' => 'required|integer|different:branch_id', 'stock_request_id' => 'nullable|integer', 'note' => 'nullable|string|max:500', 'lines' => 'required|array|min:1|max:300',
             'lines.*.product_unit_id' => 'required|integer|distinct', 'lines.*.quantity' => ['required', ...self::QUANTITY], ...SerialService::RULES,
         ]), ['quantity']);
         $to = Branch::where(['company_id' => $from->company_id, 'is_active' => true])->find($data['to_branch_id']) ?? $this->access->deny();
@@ -284,13 +279,13 @@ class StockController extends DocumentController
 
     private function presentTransfer(StockTransfer $transfer, Request $request): array
     {
-        $t = StockTransfer::with(['branch', 'toBranch', 'user:id,name', 'lines'])->find($transfer->id);
+        $t = StockTransfer::with(['branch', 'toBranch', 'user:id,name', 'lines', 'request:id,number'])->find($transfer->id);
         $user = $request->user();
         $all = SerialService::of('stock_transfer', $t->id);
         $serials = SerialService::onLines($t->lines, $all);
 
         return [
-            ...$t->only('id', 'number', 'created_at', 'finished_at', 'status', 'value', 'note'), 'from' => $t->branch->name, 'to' => $t->toBranch->name, 'user' => $t->user->name,
+            ...$t->only('id', 'number', 'created_at', 'finished_at', 'status', 'value', 'note', 'stock_request_id'), 'request_number' => $t->request?->number, 'from' => $t->branch->name, 'to' => $t->toBranch->name, 'user' => $t->user->name,
             'lines' => $t->lines->map(fn ($l) => [...$l->only('id', 'name', 'name_ar', 'unit_name', 'quantity', 'received_quantity'), 'factor' => (float) $l->factor, 'serials' => $serials[$l->id], 'serials_sent' => $all[$l->product_id] ?? []]),
             'can_receive' => $t->status === 'sent' && $this->can($user, 'inventory.transfer', $t->toBranch),
             'can_cancel' => $t->status === 'sent' && $this->can($user, 'inventory.transfer', $t->branch),

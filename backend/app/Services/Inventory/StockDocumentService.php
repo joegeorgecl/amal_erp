@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\DB;
 /** Corrections of stock, and goods moving between branches of one company. */
 class StockDocumentService
 {
-    public function __construct(private StockService $stock, private DocumentLines $lines) {}
+    public function __construct(private StockService $stock, private DocumentLines $lines, private StockRequestService $requests) {}
 
     /**
      * Opening stock and counts set the quantity that is on the shelf. Damage takes the lost quantity away.
@@ -89,8 +89,9 @@ class StockDocumentService
             }
             $places = PostingService::decimals($from->company->currency);
             $lines = $this->lines->fromUnits($from->company_id, $data['lines']);
+            $request = isset($data['stock_request_id']) ? $this->requests->claim($data['stock_request_id'], $from, $to, $lines) : null;
             $this->stock->lock($from, array_map(fn ($l) => $l['product']->id, $lines));
-            $transfer = StockTransfer::create([...$this->lines->header($user, $from, $data['uuid'], 'TRF'), 'to_branch_id' => $to->id, 'status' => 'sent', 'value' => '0', 'note' => $data['note'] ?? null]);
+            $transfer = StockTransfer::create(['stock_request_id' => $request?->id, ...$this->lines->header($user, $from, $data['uuid'], 'TRF'), 'to_branch_id' => $to->id, 'status' => 'sent', 'value' => '0', 'note' => $data['note'] ?? null]);
             $total = 0;
             foreach ($lines as $line) {
                 $cost = $this->stock->issue($from, $line['product'], StockService::base($line['quantity'], $line['factor']), $places, 'transfer_out', 'stock_transfer', $transfer->id, serials: $line['serials'] ?? null);
@@ -99,6 +100,7 @@ class StockDocumentService
             }
             $transfer->update(['value' => Money::fromMinor($total, $places)]);
             $this->lines->post($from, $from->company->today(), "Transfer $transfer->number sent", 'transfer_sent', $transfer->id, $places, ['goods_in_transit' => $total, 'inventory' => -$total]);
+            $this->requests->refresh($user, $transfer);
             AuditLog::record('sent', $transfer, null, $transfer->only('number', 'value'), $from->company_id, $from->id);
 
             return $transfer;
@@ -167,6 +169,9 @@ class StockDocumentService
             $this->lines->post($branch, $branch->company->today(), "Transfer $transfer->number $status", 'transfer_finished', $transfer->id, $places,
                 ['inventory' => $arrived, 'inventory_adjustment' => $sent - $arrived, 'goods_in_transit' => -$sent]);
             $transfer->update(['status' => $status, 'finished_by' => $user->id, 'finished_at' => now()]);
+            if ($status === 'cancelled') {
+                $this->requests->refresh($user, $transfer);
+            }
             AuditLog::record($status, $transfer, null, $transfer->only('number'), $branch->company_id, $branch->id);
 
             return $transfer;
