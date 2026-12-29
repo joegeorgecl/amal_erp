@@ -10,7 +10,8 @@ import { calculate, discountAmount, scale, unscale } from './cart'
 import { Payment } from './Payment'
 import { MenuLink } from './MenuLink'
 import { PrintButton, Receipt } from './Receipt'
-import type { Catalog, ClosedShift, PosCustomer, PosProduct, PosUnit, SaleDetail, Shift } from './types'
+import { SizePicker } from './SizePicker'
+import type { Catalog, ClosedShift, PosCustomer, PosFamily, PosProduct, PosUnit, SaleDetail, Shift } from './types'
 
 type Line = { unit: number; quantity: string; discount: string }
 type Cart = { lines: Line[]; customer: PosCustomer | null; discount: string }
@@ -36,6 +37,7 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
   const [notice, setNotice] = useState('')
   const [dialog, setDialog] = useState<'pay' | 'customer' | 'held' | 'hold' | 'close' | null>(null)
   const [done, setDone] = useState<SaleDetail | null>(null)
+  const [sizes, setSizes] = useState<Tile | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const name = (r: { name: string; name_ar: string | null }) => (lang === 'ar' && r.name_ar) || r.name
 
@@ -71,18 +73,29 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
   const shown = useMemo(() => {
     const inside = new Set([category])
     for (let size = 0; size !== inside.size;) { size = inside.size; catalog?.categories.forEach((c) => c.parent_id !== null && inside.has(c.parent_id) && inside.add(c.id)) }
-    return (catalog?.products ?? []).filter((p) => query
-      ? `${p.name} ${p.name_ar ?? ''} ${p.sku}`.toLowerCase().includes(query) || p.units.some((u) => u.barcode === query)
-      : !category || inside.has(p.category_id)).slice(0, 120)
+    const words = query.split(/\s+/)
+    const families = new Map(catalog?.families.map((f) => [f.id, f]))
+    // All sizes and colours of an article are one tile.
+    const tiles = new Map<string, Tile>()
+    for (const p of catalog?.products ?? []) {
+      const text = `${p.name} ${p.name_ar ?? ''} ${p.sku}`.toLowerCase()
+      if (query ? !(words.every((w) => text.includes(w)) || p.units.some((u) => u.barcode?.toLowerCase() === query)) : category && !inside.has(p.category_id)) continue
+      const family = p.family_id === null ? undefined : families.get(p.family_id)
+      const key = family ? `f${family.id}` : `p${p.id}`
+      const tile = tiles.get(key)
+      if (tile) tile.products.push(p)
+      else tiles.set(key, { key, family, products: [p] })
+    }
+    return [...tiles.values()].slice(0, 120)
   }, [catalog, query, category])
+  const pick = (tile: Tile) => { if (tile.products.length > 1) setSizes(tile); else add(tile.products[0].units[0]) }
 
   // A scanner types the code and presses Enter.
   const scan = (e: FormEvent) => {
     e.preventDefault()
     if (!query) return
     const exact = [...units.values()].find(({ unit }) => unit.barcode?.toLowerCase() === query) ?? (() => { const p = catalog?.products.find((x) => x.sku.toLowerCase() === query); return p && { product: p, unit: p.units[0] } })()
-    const hit = exact?.unit ?? (shown.length === 1 ? shown[0].units[0] : null)
-    if (hit) { add(hit); setSearch('') } else { setNotice(`${t('Not found')}: ${search}`); input.current?.select() }
+    if (exact) { add(exact.unit); setSearch('') } else if (shown.length === 1) { pick(shown[0]); setSearch('') } else { setNotice(`${t('Not found')}: ${search}`); input.current?.select() }
   }
 
   const finish = (sale: SaleDetail) => {
@@ -94,7 +107,7 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
   const pay = () => { if (ready && !pending) setDialog('pay') }
 
   const paying = dialog === 'pay' || !!pending
-  const busy = !!dialog || !!done || !!pending
+  const busy = !!dialog || !!done || !!pending || !!sizes
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'F3' || e.key === 'F4' || e.key === 'F2') e.preventDefault()
@@ -132,7 +145,7 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
             ))}
           </div>
           <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-2 gap-2 overflow-y-auto lg:grid-cols-3 xl:grid-cols-4">
-            {shown.map((p) => <ProductCard key={p.id} product={p} name={name(p)} price={amount(currency, price(p.units[0]))} onAdd={() => add(p.units[0])} />)}
+            {shown.map((tile) => <ProductCard key={tile.key} tile={tile} name={name(tile.products.length > 1 ? tile.family! : tile.products[0])} price={(p) => amount(currency, price(p.units[0]))} onAdd={() => pick(tile)} />)}
             {catalog && !shown.length && <p className="col-span-full py-12 text-center text-sm text-slate-500">{t(catalog.products.length ? 'No product matches.' : 'No products yet. Add them under Masters.')}</p>}
           </div>
         </section>
@@ -193,6 +206,7 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
       {dialog === 'hold' && <HoldBill cart={cart} onClose={() => setDialog(null)} onHeld={() => { setCart(empty); setDialog(null) }} />}
       {dialog === 'held' && <HeldBills blocked={rows.length > 0} onClose={() => setDialog(null)} onResume={(c) => { setCart(c); setDialog(null) }} />}
       {dialog === 'close' && <CloseShift shift={shift} unfinished={rows.length > 0 || !!pending} onClose={() => setDialog(null)} onClosed={(s) => { localStorage.removeItem(store); onClosed(s) }} />}
+      {sizes?.family && <SizePicker family={sizes.family} title={name(sizes.family)} products={sizes.products} price={(p) => amount(currency, price(p.units[0]))} onClose={() => setSizes(null)} onPick={(p) => { add(p.units[0]); setSizes(null) }} />}
       {done && (
         <Sheet open onClose={() => setDone(null)} title="Sale completed" footer={<>{shift.can.print && <PrintButton sale={done} />}<Button variant="primary" autoFocus onClick={() => setDone(null)}>{t('New sale')}</Button></>}>
           {Number(done.change) > 0 && <div className="rounded-lg bg-green-50 p-4 text-center"><p className="text-sm text-green-800">{t('Change to give back')}</p><p dir="ltr" className="text-3xl font-bold text-green-800">{currency} {amount(currency, done.change)}</p></div>}
@@ -203,13 +217,20 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
   )
 }
 
-function ProductCard({ product, name, price, onAdd }: { product: PosProduct; name: string; price: string; onAdd: () => void }) {
+type Tile = { key: string; family?: PosFamily; products: PosProduct[] }
+function ProductCard({ tile, name, price: priceOf, onAdd }: { tile: Tile; name: string; price: (p: PosProduct) => string; onAdd: () => void }) {
   const { t } = useI18n()
-  const out = product.stock !== null && product.stock <= 0
+  const many = tile.products.length > 1
+  const cheapest = tile.products.reduce((a, b) => (Number(b.units[0].price) < Number(a.units[0].price) ? b : a))
+  const price = priceOf(cheapest)
+  const from = tile.products.some((p) => priceOf(p) !== price)
+  const counts = tile.products.flatMap((p) => (p.stock === null ? [] : [p.stock]))
+  const stock = counts.length ? Math.round(counts.reduce((a, b) => a + b, 0) * 1000) / 1000 : null
+  const out = counts.length > 0 && counts.every((n) => n <= 0)
   return (
     <button type="button" onClick={onAdd} className="flex h-24 flex-col justify-between rounded-lg border border-slate-200 p-3 text-start hover:border-brand hover:bg-brand-soft focus-visible:ring-2 focus-visible:ring-brand/50 focus-visible:outline-none">
-      <span className="line-clamp-2 text-sm font-medium">{name}</span>
-      <span className="flex items-baseline justify-between gap-1"><span dir="ltr" className="font-bold text-brand">{price}</span>{product.stock !== null && <span className={`text-xs ${out ? 'font-medium text-red-600' : 'text-slate-500'}`}>{out ? t('Out of stock') : product.stock}</span>}</span>
+      <span className="flex w-full items-start justify-between gap-1"><span className="line-clamp-2 text-sm font-medium">{name}</span>{many && <span className="shrink-0 rounded bg-brand-soft px-1.5 text-xs text-brand">{tile.products.length} {t('kinds')}</span>}</span>
+      <span className="flex w-full items-baseline justify-between gap-1"><span className="font-bold text-brand">{from && <span className="text-xs font-normal">{t('from')} </span>}<bdi dir="ltr">{price}</bdi></span>{stock !== null && <span className={`text-xs ${out ? 'font-medium text-red-600' : 'text-slate-500'}`}>{out ? t('Out of stock') : stock}</span>}</span>
     </button>
   )
 }

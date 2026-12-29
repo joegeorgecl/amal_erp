@@ -1,7 +1,8 @@
 export type PosUnit = { id: number; name: string; name_ar: string | null; factor: number; decimals: boolean; price: string; wholesale_price: string | null; barcode: string | null }
-export type PosProduct = { id: number; sku: string; name: string; name_ar: string | null; category_id: number; includes_tax: boolean; tax_rate: string; stock: number | null; units: PosUnit[] }
+export type PosProduct = { id: number; sku: string; name: string; name_ar: string | null; category_id: number; family_id: number | null; variant: string[] | null; includes_tax: boolean; tax_rate: string; stock: number | null; units: PosUnit[] }
 export type PosCustomer = { id: number; name: string; name_ar: string | null; price_level: string; credit_limit: string | null; code?: string; mobile?: string | null }
-export type Catalog = { categories: { id: number; parent_id: number | null; name: string; name_ar: string | null }[]; walk_in: PosCustomer; products: PosProduct[] }
+export type PosFamily = { id: number; name: string; name_ar: string | null; options: { name: string; values: string[] }[] }
+export type Catalog = { families: PosFamily[]; categories: { id: number; parent_id: number | null; name: string; name_ar: string | null }[]; walk_in: PosCustomer; products: PosProduct[] }
 export type Shift = {
   id: number
   opened_at: string

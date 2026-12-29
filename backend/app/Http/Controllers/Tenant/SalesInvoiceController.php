@@ -70,10 +70,8 @@ class SalesInvoiceController extends DocumentController
     public function products(Request $request): JsonResponse
     {
         $branch = $this->formBranch($request);
-        $like = '%'.$this->search($request).'%';
         $rows = Product::with(['units.unit', 'taxGroup'])->where(['company_id' => $branch->company_id, 'is_active' => true])
-            ->where(fn ($q) => $q->whereLike('name', $like)->orWhereLike('name_ar', $like)->orWhereLike('sku', $like)->orWhereHas('units', fn ($u) => $u->where('barcode', $this->search($request))))
-            ->orderBy('name')->orderBy('id')->limit(20)->get();
+            ->search($this->search($request))->orderBy('name')->orderBy('id')->limit(20)->get();
 
         return response()->json(['data' => $this->form->products($rows, $branch->id)]);
     }

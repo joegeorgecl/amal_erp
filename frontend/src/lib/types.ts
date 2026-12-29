@@ -142,7 +142,11 @@ export type Product = Master & {
   type: string
   cost_price?: string
   price_includes_tax: boolean
+  family_id: number | null
+  category_id: number
   category: { id: number; name: string }
+  brand: { id: number; name: string } | null
+  reorder_level: string | null
   tax_group: { id: number; name: string; rate: number }
   units: ProductUnit[]
 }

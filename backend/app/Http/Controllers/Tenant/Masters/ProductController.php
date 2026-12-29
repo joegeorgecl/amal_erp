@@ -4,10 +4,16 @@ namespace App\Http\Controllers\Tenant\Masters;
 
 use App\Http\Controllers\Tenant\MasterController;
 use App\Models\Tenant\AuditLog;
+use App\Models\Tenant\Branch;
+use App\Models\Tenant\Company;
 use App\Models\Tenant\InventoryMovement;
 use App\Models\Tenant\Product;
 use App\Models\Tenant\ProductUnit;
+use App\Services\Access\AccessControl;
+use App\Services\Access\Scope;
 use App\Services\Companies\Sequence;
+use App\Services\Inventory\ProductImport;
+use App\Services\Inventory\ProductWriter;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
@@ -25,6 +31,11 @@ class ProductController extends MasterController
 
     protected array $search = ['name', 'name_ar', 'sku'];
 
+    public function __construct(AccessControl $access, private ProductWriter $writer)
+    {
+        parent::__construct($access);
+    }
+
     protected function query(): Builder
     {
         return Product::with(['units.unit:id,name,name_ar,code,allows_decimals', 'category:id,name,name_ar', 'brand:id,name', 'taxGroup:id,name,rate']);
@@ -32,8 +43,7 @@ class ProductController extends MasterController
 
     protected function applySearch(Builder $q, string $search): void
     {
-        parent::applySearch($q, $search);
-        $q->orWhereHas('units', fn ($u) => $u->where('barcode', $search));
+        $q->search($search);
     }
 
     protected function rules(Request $request, int $companyId, ?Model $record): array
@@ -67,6 +77,9 @@ class ProductController extends MasterController
     protected function check(array $data, int $companyId, ?Model $record): void
     {
         $base = array_values(array_filter($data['units'], fn ($u) => $u['is_base']));
+        if ($record?->family_id && ProductWriter::changesFamily($record, [...$data, 'units' => $base])) {
+            throw ValidationException::withMessages(['name' => ProductWriter::FAMILY_MESSAGE]);
+        }
         if (count($base) !== 1 || (float) $base[0]['factor'] !== 1.0) {
             throw ValidationException::withMessages(['units' => 'Choose exactly one basic unit, with a quantity of 1.']);
         }
@@ -85,33 +98,28 @@ class ProductController extends MasterController
 
     protected function save(Model $record, array $data): Model
     {
-        $companyId = $record->company_id ?? $data['company_id'];
-        $data['cost_price'] ??= $record->cost_price ?? 0;
-        if (empty($data['sku'])) {
-            unset($data['sku']);
-            while (! $record->sku) {
-                $sku = (string) (1000 + Sequence::next($companyId, 'products'));
-                if (! Product::where('company_id', $companyId)->where('sku', $sku)->exists()) {
-                    $record->sku = $sku;
-                }
+        return $this->writer->save($record, $data);
+    }
+
+    /** Products from an Excel file. The browser reads the file and sends its rows; with `check` nothing is saved. */
+    public function import(Request $request, ProductImport $import): JsonResponse
+    {
+        $data = $request->validate(['company_id' => 'required|integer', 'branch_id' => 'nullable|integer', 'check' => 'required|boolean', 'rows' => ['required', 'array', 'min:1', 'max:'.($request->boolean('check') ? 5000 : 500), function ($a, $rows, $fail) {
+            if (! array_is_list($rows) || array_filter($rows, fn ($r) => ! is_array($r))) {
+                $fail('This file could not be read.');
+            }
+        }]]);
+        $this->authorizeManage($request, (int) $data['company_id']);
+        $company = Company::findOrFail($data['company_id']);
+        $branch = null;
+        if (isset($data['branch_id'])) {
+            $branch = Branch::where(['company_id' => $company->id, 'is_active' => true])->find($data['branch_id']);
+            if (! $branch || ! $this->access->allows($request->user(), 'inventory.adjust', Scope::branch($branch))) {
+                $this->access->deny();
             }
         }
-        parent::save($record, $data);
 
-        // Clear first, so that swapping barcodes or the basic unit between rows cannot collide on the way.
-        $record->units()->whereNotIn('unit_id', array_column($data['units'], 'unit_id'))->delete();
-        ProductUnit::where('product_id', $record->id)->update(['barcode' => null, 'is_base' => false]);
-        foreach ($data['units'] as $unit) {
-            ProductUnit::updateOrCreate(
-                ['product_id' => $record->id, 'unit_id' => $unit['unit_id']],
-                [
-                    'company_id' => $companyId, 'is_base' => $unit['is_base'], 'factor' => $unit['factor'], 'selling_price' => $unit['selling_price'],
-                    'wholesale_price' => $unit['wholesale_price'] ?? null, 'barcode' => $unit['barcode'] ?? null,
-                ],
-            );
-        }
-
-        return $record->unsetRelation('units');
+        return response()->json($data['check'] ? $import->check($company, $branch, $data['rows']) : $import->run($request->user(), $company, $branch, $data['rows']));
     }
 
     /** Gives products without a barcode one of the shop's own. Manufacturers never use numbers that start with 29. */
@@ -148,10 +156,7 @@ class ProductController extends MasterController
 
     protected function snapshot(Model $record): array
     {
-        return [
-            ...$record->attributesToArray(),
-            'units' => $record->units()->get()->map->only('unit_id', 'is_base', 'factor', 'selling_price', 'wholesale_price', 'barcode')->all(),
-        ];
+        return $this->writer->snapshot($record);
     }
 
     protected function present(Model $record, Request $request): array

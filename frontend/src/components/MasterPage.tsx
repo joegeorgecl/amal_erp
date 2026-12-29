@@ -18,11 +18,12 @@ type Props<T> = {
   defaults?: Values
   toForm?: (row: T) => Values
   rowAction?: (row: T) => ReactNode
+  tools?: ReactNode
   extra?: (values: Values, set: (name: string, value: unknown) => void, errors: FieldErrors) => ReactNode
 }
 
 /** List, search, add and edit for one kind of company record. */
-export function MasterPage<T extends Master>({ path, title, subtitle, singular, canManage, columns, fields, defaults, toForm, extra, rowAction }: Props<T>) {
+export function MasterPage<T extends Master>({ path, title, subtitle, singular, canManage, columns, fields, defaults, toForm, extra, rowAction, tools }: Props<T>) {
   const { t } = useI18n()
   const { company } = useCompany()
   const client = useQueryClient()
@@ -41,7 +42,7 @@ export function MasterPage<T extends Master>({ path, title, subtitle, singular, 
   const add = `Add ${singular}`
   return (
     <>
-      <PageHeader title={title} subtitle={subtitle} action={canManage ? add : undefined} onAction={() => setEditing('new')} />
+      <PageHeader title={title} subtitle={subtitle} action={canManage ? add : undefined} onAction={() => setEditing('new')} tools={tools} />
       <div className="mb-4 flex items-center justify-between gap-4">
         <p className="text-sm text-slate-500">{data ? `${data.total} ${t('found')}` : ''}</p>
         <SearchBox value={search} onChange={(v) => { setSearch(v); setPage(1) }} />

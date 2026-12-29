@@ -9,6 +9,7 @@ use App\Models\Tenant\Category;
 use App\Models\Tenant\Customer;
 use App\Models\Tenant\HeldBill;
 use App\Models\Tenant\Product;
+use App\Models\Tenant\ProductFamily;
 use App\Models\Tenant\Shift;
 use App\Models\Tenant\User;
 use App\Services\Access\AccessControl;
@@ -97,11 +98,12 @@ class PosController extends Controller
         return response()->json([
             'categories' => Category::where(['company_id' => $shift->company_id, 'is_active' => true])->orderBy('name')->get(['id', 'parent_id', 'name', 'name_ar']),
             'walk_in' => Customer::where(['company_id' => $shift->company_id, 'is_walk_in' => true])->first(['id', 'name', 'name_ar', 'price_level', 'credit_limit']),
+            'families' => ProductFamily::where('company_id', $shift->company_id)->get(['id', 'name', 'name_ar', 'options']),
             'products' => Product::with(['units.unit:id,name,name_ar,allows_decimals', 'taxGroup:id,rate'])->where(['company_id' => $shift->company_id, 'is_active' => true])
                 // The delivery charge can be sold at the till once it has a price of its own.
                 ->where(fn ($q) => $q->whereNull('system_key')->orWhereHas('units', fn ($u) => $u->where('selling_price', '>', 0)))->orderBy('name')->get()
                 ->map(fn (Product $p) => [
-                    'id' => $p->id, 'sku' => $p->sku, 'name' => $p->name, 'name_ar' => $p->name_ar, 'category_id' => $p->category_id, 'includes_tax' => $p->price_includes_tax,
+                    'id' => $p->id, 'sku' => $p->sku, 'name' => $p->name, 'name_ar' => $p->name_ar, 'category_id' => $p->category_id, 'family_id' => $p->family_id, 'variant' => $p->variant, 'includes_tax' => $p->price_includes_tax,
                     'tax_rate' => (string) $p->taxGroup->getRawOriginal('rate'), 'stock' => $p->type === 'stock' ? (float) ($stock[$p->id] ?? 0) : null,
                     'units' => $p->units->map(fn ($u) => [
                         'id' => $u->id, 'name' => $u->unit->name, 'name_ar' => $u->unit->name_ar, 'factor' => $u->factor, 'decimals' => $u->unit->allows_decimals,

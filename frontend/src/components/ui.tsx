@@ -87,7 +87,7 @@ export function ErrorNote({ message }: { message?: string }) {
   return message ? <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{message}</p> : null
 }
 
-export function PageHeader({ title, subtitle, action, onAction }: { title: string; subtitle?: string; action?: string; onAction?: () => void }) {
+export function PageHeader({ title, subtitle, action, onAction, tools }: { title: string; subtitle?: string; action?: string; onAction?: () => void; tools?: ReactNode }) {
   const { t } = useI18n()
   return (
     <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
@@ -95,7 +95,7 @@ export function PageHeader({ title, subtitle, action, onAction }: { title: strin
         <h1 className="text-2xl font-bold tracking-tight">{t(title)}</h1>
         {subtitle && <p className="mt-1 text-sm text-slate-500">{t(subtitle)}</p>}
       </div>
-      {action && <Button variant="primary" onClick={onAction}><Plus size={16} /> {t(action)}</Button>}
+      {(tools || action) && <div className="flex flex-wrap justify-end gap-2">{tools}{action && <Button variant="primary" onClick={onAction}><Plus size={16} /> {t(action)}</Button>}</div>}
     </div>
   )
 }

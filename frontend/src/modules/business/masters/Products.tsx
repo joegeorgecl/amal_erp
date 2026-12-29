@@ -6,11 +6,16 @@ import { money } from '../../../lib/countries'
 import { useI18n } from '../../../lib/i18n'
 import type { Category, Master, Product, ProductUnit, TaxGroup, Unit } from '../../../lib/types'
 import { useAll, useCompany } from '../data'
+import { ProductTools } from './ProductImport'
 
 type Pack = Pick<ProductUnit, 'unit_id' | 'is_base' | 'factor' | 'selling_price' | 'wholesale_price' | 'barcode'>
 const option = (r: Master) => ({ value: r.id, label: r.name })
 
+// Sizes and colours of one article share most details, which are changed on the article.
+const single = (v: Record<string, unknown>) => !v.family_id
+
 export function Products() {
+  const { t } = useI18n()
   const { company, canHere } = useCompany()
   const { data: categories } = useAll<Category>('categories')
   const { data: brands } = useAll<Master>('brands')
@@ -19,7 +24,7 @@ export function Products() {
   const active = <T extends Master>(rows?: T[]) => rows?.filter((r) => r.is_active)
   const base = (p: Product) => p.units.find((u) => u.is_base)
   const manage = canHere('products.manage')
-  return <MasterPage<Product> path="products" title="Products" subtitle="Manage what you sell, with prices and barcodes" singular="Product" canManage={manage}
+  return <MasterPage<Product> path="products" title="Products" subtitle="Manage what you sell, with prices and barcodes" singular="Product" canManage={manage} tools={manage && <ProductTools />}
     columns={[
       { header: 'SKU', cell: (p) => <span className="font-mono">{p.sku}</span> },
       { header: 'Name', cell: (p) => <Names row={p} /> },
@@ -35,22 +40,22 @@ export function Products() {
     }}
     toForm={(p) => ({ ...p, cost_price: p.cost_price === undefined ? undefined : Number(p.cost_price), units: p.units.map(({ unit_id, is_base, factor, selling_price, wholesale_price, barcode }) => ({ unit_id, is_base, factor, selling_price, wholesale_price, barcode })) })}
     fields={[
-      { name: 'name', label: 'Name', required: true },
-      { name: 'name_ar', label: 'Name (Arabic)', rtl: true },
-      { name: 'category_id', label: 'Category', type: 'select', required: true, half: true, options: active(categories)?.map(option) },
-      { name: 'brand_id', label: 'Brand', type: 'select', half: true, options: active(brands)?.map(option) },
+      { name: 'name', label: 'Name', required: true, show: single },
+      { name: 'name_ar', label: 'Name (Arabic)', rtl: true, show: single },
+      { name: 'category_id', label: 'Category', type: 'select', required: true, half: true, show: single, options: active(categories)?.map(option) },
+      { name: 'brand_id', label: 'Brand', type: 'select', half: true, show: single, options: active(brands)?.map(option) },
       { name: 'sku', label: 'SKU', half: true, hint: 'Leave empty for an automatic number' },
-      { name: 'type', label: 'Type', type: 'select', required: true, half: true, options: [{ value: 'stock', label: 'Stock item' }, { value: 'service', label: 'Service (no stock)' }] },
-      { name: 'tax_group_id', label: 'Tax group', type: 'select', required: true, half: true, options: active(taxes)?.map(option) },
+      { name: 'type', label: 'Type', type: 'select', required: true, half: true, show: single, options: [{ value: 'stock', label: 'Stock item' }, { value: 'service', label: 'Service (no stock)' }] },
+      { name: 'tax_group_id', label: 'Tax group', type: 'select', required: true, half: true, show: single, options: active(taxes)?.map(option) },
       { name: 'cost_price', label: 'Cost price', type: 'number', half: true, hint: 'For one basic unit, before tax' },
-      { name: 'price_includes_tax', label: 'Prices include tax', type: 'switch', hint: 'Turn off if tax is added on top of the selling price' },
-      { name: 'reorder_level', label: 'Reorder level', type: 'number', hint: 'Warn when stock falls to this quantity', show: (v) => v.type === 'stock' },
+      { name: 'price_includes_tax', label: 'Prices include tax', type: 'switch', show: single, hint: 'Turn off if tax is added on top of the selling price' },
+      { name: 'reorder_level', label: 'Reorder level', type: 'number', hint: 'Warn when stock falls to this quantity', show: (v) => v.type === 'stock' && single(v) },
       { name: 'description', label: 'Description' },
     ]}
-    extra={(values, set, errors) => <Packs value={values.units as Pack[]} units={active(units) ?? []} onChange={(u) => set('units', u)} errors={errors} />} />
+    extra={(values, set, errors) => <>{!single(values) && <p className="rounded-lg bg-brand-soft p-3 text-sm"><span className="font-semibold">{String(values.name)}</span><br />{t('This is one of several sizes or colours. Change the name, category and tax in Sizes & Colours.')}</p>}<Packs fixed={!single(values)} value={values.units as Pack[]} units={active(units) ?? []} onChange={(u) => set('units', u)} errors={errors} /></>} />
 }
 
-function Packs({ value, units, onChange, errors }: { value: Pack[]; units: Unit[]; onChange: (p: Pack[]) => void; errors: FieldErrors }) {
+function Packs({ value, units, onChange, errors, fixed }: { fixed: boolean; value: Pack[]; units: Unit[]; onChange: (p: Pack[]) => void; errors: FieldErrors }) {
   const { t } = useI18n()
   const update = (i: number, patch: Partial<Pack>) => onChange(value.map((p, j) => (j === i ? { ...p, ...patch } : p)))
   const baseName = units.find((u) => u.id === value.find((p) => p.is_base)?.unit_id)?.name ?? ''
@@ -63,7 +68,7 @@ function Packs({ value, units, onChange, errors }: { value: Pack[]; units: Unit[
         <div key={i} className="space-y-2 rounded-md bg-slate-50 p-3">
           <div className="grid grid-cols-[1fr_1fr_auto] items-end gap-2">
             <label className="text-xs text-slate-600">{t(p.is_base ? 'Basic unit' : 'Pack')}
-              <Select required className="mt-1" value={p.unit_id || ''} onChange={(e) => { const unit = units.find((u) => u.id === Number(e.target.value)); update(i, { unit_id: unit?.id ?? 0, ...(p.is_base || !unit?.factor || unit.factor <= 1 ? {} : { factor: unit.factor }) }) }}>
+              <Select required disabled={fixed && p.is_base} className="mt-1" value={p.unit_id || ''} onChange={(e) => { const unit = units.find((u) => u.id === Number(e.target.value)); update(i, { unit_id: unit?.id ?? 0, ...(p.is_base || !unit?.factor || unit.factor <= 1 ? {} : { factor: unit.factor }) }) }}>
                 <option value="">{t('Select…')}</option>
                 {units.filter((u) => u.id === p.unit_id || !value.some((x) => x.unit_id === u.id)).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
               </Select></label>

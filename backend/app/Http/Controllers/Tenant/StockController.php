@@ -220,7 +220,7 @@ class StockController extends DocumentController
     {
         $query->whereRaw('true');
         if ($search !== '') {
-            $query->where(fn (Builder $q) => $q->whereLike('name', "%$search%")->orWhereLike('name_ar', "%$search%")->orWhereLike('sku', "%$search%")->orWhereHas('units', fn ($u) => $u->where('barcode', $search)));
+            $query->search($search);
         }
     }
 }

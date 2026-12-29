@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeftRight, BadgePercent, BellRing, CalendarDays, Coins, Gauge, History, ShoppingCart, TriangleAlert, Banknote, BarChart3, CircleDollarSign, HandCoins, Landmark, NotebookPen, Percent, PieChart, Receipt as ReceiptIcon, TrendingUp, UserRoundMinus, UserRoundPlus, Wallet, BookOpen, Box, Building, Calculator, ClipboardList, Clock, Barcode, Contact, Database, FileMinus, FileQuestion, Hash, LayoutDashboard, MonitorSmartphone, Package, PackageCheck, PackageX, FileText, ReceiptText, Ruler, Scale, ScrollText, Settings, ShieldCheck, ShoppingBag, SlidersHorizontal, Store, Tag, Tags, Truck, Undo2, Users } from 'lucide-react'
+import { ArrowLeftRight, BadgePercent, BellRing, CalendarDays, Coins, Gauge, History, ShoppingCart, TriangleAlert, Banknote, BarChart3, CircleDollarSign, HandCoins, Landmark, NotebookPen, Percent, PieChart, Receipt as ReceiptIcon, TrendingUp, UserRoundMinus, UserRoundPlus, Wallet, BookOpen, Box, Building, Calculator, ClipboardList, Clock, Barcode, Contact, Database, FileMinus, FileQuestion, Hash, LayoutDashboard, MonitorSmartphone, Package, PackageCheck, PackageX, FileText, ReceiptText, Ruler, Scale, ScrollText, Settings, ShieldCheck, ShoppingBag, SlidersHorizontal, Store, Tag, Tags, Truck, Undo2, Users, Shirt } from 'lucide-react'
 import { useState, type ReactElement } from 'react'
 import { Navigate, Route, Routes } from 'react-router'
 import { Shell, type NavItem } from '../../components/Shell'
@@ -20,6 +20,7 @@ import { CashBank, Journal, JournalPage, NewJournalEntry } from './Journal'
 import { Customers, Vendors } from './masters/Parties'
 import { Labels } from './masters/Labels'
 import { Products } from './masters/Products'
+import { VariantForm, VariantPage, Variants } from './masters/Variants'
 import { Brands, Categories, TaxGroups, UnitGroups, Units } from './masters/Simple'
 import { AdjustmentPage, Adjustments, NewAdjustment, NewTransfer, TransferPage, Transfers } from './Inventory'
 import { VendorNotePage } from './PriceNote'
@@ -140,6 +141,7 @@ function Workspace({ name, companies }: { name: string; companies: Company[] }) 
     ] },
     { label: 'Masters', icon: Database, pages: [
       { to: '/products', label: 'Products', icon: Box, show: can('products.view'), element: <Products /> },
+      { to: '/variants', label: 'Sizes & Colours', icon: Shirt, show: can('products.view') && !counterOnly, element: <Variants />, create: can('products.manage') && <VariantForm />, detail: <VariantPage /> },
       { to: '/barcode-labels', label: 'Barcode Labels', icon: Barcode, show: can('products.view') && !counterOnly, element: <Labels /> },
       { to: '/categories', label: 'Categories', icon: Tags, show: can('products.view'), element: <Categories /> },
       { to: '/brands', label: 'Brands', icon: Tag, show: can('products.view'), element: <Brands /> },

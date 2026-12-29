@@ -85,6 +85,7 @@ Route::middleware(ResolveTenant::class)->group(function () {
             // Master data of one company: list, add, edit. Records are deactivated, not deleted.
             foreach ([
                 'products' => Masters\ProductController::class,
+                'product-families' => Masters\ProductFamilyController::class,
                 'categories' => Masters\CategoryController::class,
                 'brands' => Masters\BrandController::class,
                 'units' => Masters\UnitController::class,
@@ -147,6 +148,8 @@ Route::middleware(ResolveTenant::class)->group(function () {
             Route::get('document-series', [DocumentSeriesController::class, 'index']);
             Route::put('document-series', [DocumentSeriesController::class, 'update']);
             Route::post('products/barcodes', [Masters\ProductController::class, 'barcodes']);
+            Route::get('product-families/{id}', [Masters\ProductFamilyController::class, 'show'])->whereNumber('id');
+            Route::post('products/import', [Masters\ProductController::class, 'import']);
 
             Route::get('stock', [StockController::class, 'index']);
             Route::post('stock/adjust', [StockController::class, 'adjust']);
