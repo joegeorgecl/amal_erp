@@ -61,7 +61,7 @@ class SalesDocumentService
                 'customer_id' => $type === 'draft' ? ($data['customer_id'] ?? null) : $customer->id, 'document_date' => $data['document_date'], 'target_date' => $data['target_date'] ?? null,
                 'reference' => $data['reference'] ?? null, 'note' => $data['note'] ?? null, 'terms' => $data['terms'] ?? null,
                 'salesperson_id' => $this->sales->seller($branch->company_id, $data['salesperson_id'] ?? null), 'discount' => $data['discount'] ?? '0',
-                'net' => $money($bill['net']), 'tax' => $money($bill['tax']), 'total' => $money($bill['total']),
+                'net' => $money($bill['net']), 'tax' => $money($bill['tax']), 'rounding' => $money($bill['rounding']), 'total' => $money($bill['total']),
             ];
             if ($document) {
                 $before = $document->only('customer_id', 'total');

@@ -59,6 +59,7 @@ export function Receipt({ sale, note }: { sale: SaleDetail; note?: ReturnDetail 
         {!note && Number(sale.discount) > 0 && <Row label="Total discount / الخصم" value={money(sale.discount)} />}
         <Row label="Before VAT / قبل الضريبة" value={money((note ?? sale).net)} />
         <Row label="VAT / الضريبة" value={money((note ?? sale).tax)} />
+        {Number((note ?? sale).rounding) !== 0 && <Row label="Rounding / التقريب" value={money((note ?? sale).rounding)} />}
         <Row strong label={`Total / الإجمالي ${company.currency}`} value={money((note ?? sale).total)} />
         {note?.refunds.map((p) => <Row key={p.method} label={`Refund / استرداد (${methodNames[p.method]})`} value={money(p.amount)} />)}
         {!note && sale.payments.map((p) => <Row key={p.method} label={methodNames[p.method]} value={money(p.amount)} />)}

@@ -9,7 +9,7 @@ import { SerialFields } from '../../components/Serials'
 import { api, readError } from '../../lib/api'
 import { amount, decimalsOf, money, plain } from '../../lib/countries'
 import { useI18n } from '../../lib/i18n'
-import { belowMinimum, calculate, scale, unscale } from '../pos/cart'
+import { belowMinimum, calculate, rounding, scale, unscale } from '../pos/cart'
 import { methodNames, type Method } from '../pos/types'
 import { useCompany, useMe } from './data'
 import { addLine, BranchField, dueAfter, LineTable, piecesOf, ProductPicker, serialsReady, Sum, today, useBranchChoice, type DocLine, type PickProduct, type PickUnit } from './documents'
@@ -119,7 +119,9 @@ function SalesForm({ kind, source, edit, from, delivery }: { kind: Kind; source?
   const credit = !!customer && customer.credit_limit !== null && !customer.is_walk_in
   const method = !invoice ? '' : credit || !mayReceive ? (chosenMethod ?? '') : chosenMethod || 'cash'
 
-  const totals = calculate(lines.map((l) => ({ price: l.price, quantity: l.quantity, discount: l.discount || '0', rate: String(l.product.tax_rate), includesTax: !!l.product.includes_tax })), discount || '0', places)
+  const exact = calculate(lines.map((l) => ({ price: l.price, quantity: l.quantity, discount: l.discount || '0', rate: String(l.product.tax_rate), includesTax: !!l.product.includes_tax })), discount || '0', places)
+  const extra = rounding(exact.total, company, places)
+  const totals = { ...exact, total: exact.total + extra }
   const total = unscale(totals.total, places)
   const show = (v: bigint) => amount(company.currency, unscale(v, places))
   const index = new Map(lines.map((l, i) => [l.key, i]))
@@ -224,6 +226,7 @@ function SalesForm({ kind, source, edit, from, delivery }: { kind: Kind; source?
               <Sum label="Products" value={String(lines.length)} />
               <Sum label="Before tax" value={show(totals.net)} />
               <Sum label="Tax" value={show(totals.tax)} />
+              {extra !== 0n && <Sum label="Rounding" value={show(extra)} />}
               <Sum strong label="Total" value={`${company.currency} ${show(totals.total)}`} />
               {invoice && unpaid > 0n && <Sum label="Still to receive" value={show(unpaid)} />}
               {!totals.valid && <p role="alert" className="text-xs text-red-600">{t('The discount is larger than the amount.')}</p>}

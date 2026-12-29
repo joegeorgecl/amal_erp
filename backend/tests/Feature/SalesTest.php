@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Central\Tenant;
+use App\Models\Tenant\Company;
 use App\Models\Tenant\JournalEntry;
 use App\Models\Tenant\Role;
 use App\Models\Tenant\User;
@@ -510,5 +511,72 @@ class SalesTest extends TestCase
         // A screen that does not know the lowest price leaves it alone
         $this->send('PUT', "products/{$lamp['id']}", [...$body, 'units' => [collect($units('8')[0])->except('min_price')->all()]])->assertOk()->assertJsonPath('units.0.min_price', '8.000');
         $this->send('PUT', "products/{$lamp['id']}", [...$body, 'units' => [[...$units('8')[0], 'min_price' => null]]])->assertOk()->assertJsonPath('units.0.min_price', null);
+    }
+
+    /** Sets the smallest coin of the company, as the owner does under Company Profile. */
+    private function roundTo(string $step, string $mode = 'nearest', string $currency = 'SAR'): TestResponse
+    {
+        $company = $this->send('GET', 'companies')->json('data.0');
+
+        return $this->send('PUT', "companies/$this->company", [...$company, 'currency' => $currency, 'round_to' => $step, 'round_mode' => $mode]);
+    }
+
+    public function test_bill_totals_are_rounded_and_the_tax_is_not(): void
+    {
+        $this->stock('100', '0.50')->assertCreated();
+        $shift = $this->shift();
+        $this->roundTo('0.005')->assertUnprocessable(); // riyals have no such coin
+        $this->roundTo('0.500')->assertOk();
+        $this->send('GET', 'pos/catalog')->assertJsonPath('company.round_to', '0.500');
+
+        // 3 pieces cost 3.45. An old total is refused, 3.50 is right.
+        $this->sell($shift, [[$this->piece, '3']], '3.45', ['cash' => '3.45'])->assertConflict();
+        $sale = $this->sell($shift, [[$this->piece, '3']], '3.50', ['cash' => '5'])->assertCreated()->json();
+        $this->assertEquals([3.00, 0.45, 0.05, 3.50, 1.50], [(float) $sale['net'], (float) $sale['tax'], (float) $sale['rounding'], (float) $sale['total'], (float) $sale['change']]);
+        $this->assertBalances(['Cash on Hand' => 3.50, 'Rounding Differences' => -0.05]);
+
+        // Given back one by one, the refunds are round too and add up to what was paid.
+        $refunds = [];
+        for ($i = 0; $i < 3; $i++) {
+            $refunds[] = (float) $this->giveBack($sale['id'], [[$sale['lines'][0]['id'], '1']])->assertCreated()->json('total');
+        }
+        $this->assertEquals([1.0, 1.5, 1.0], $refunds); // 1.15, 2.30 and 3.45 in all
+        $this->assertBalances(['Cash on Hand' => 0, 'Rounding Differences' => 0]);
+
+        // Always down, and a bill smaller than half a coin is not free.
+        $this->roundTo('0.500', 'down')->assertOk();
+        $this->assertEquals(-0.45, (float) $this->sell($shift, [[$this->piece, '3']], '3.00', ['cash' => '3'])->assertCreated()->json('rounding'));
+        $this->roundTo('1.000', 'down')->assertOk();
+        $this->sell($shift, [[$this->piece, '1', '0.65']], '0.50', ['cash' => '0.50'])->assertCreated()->assertJsonPath('rounding', '0.000');
+
+        // The reports count the rounding once, apart from the products.
+        $today = $this->t->run(fn () => Company::first()->today());
+        $report = $this->send('GET', "reports/sales?company_id=$this->company&from=$today&to=$today&by=product")->assertOk()->json();
+        $this->assertEquals(3.50, (float) $report['totals']['total']);
+        $this->assertEquals(3, $report['totals']['bills']);
+        $rounding = collect($report['rows'])->firstWhere('id', null);
+        $this->assertEquals(-0.45, (float) $rounding['total']);
+    }
+
+    public function test_rounded_invoices_on_credit_can_be_credited_and_returned_completely(): void
+    {
+        $this->stock('100', '0.50')->assertCreated();
+        $this->roundTo('1.000')->assertOk();
+        $customer = $this->send('POST', 'customers', ['company_id' => $this->company, 'name' => 'Hotel', 'type' => 'B2C', 'price_level' => 'retail', 'credit_limit' => '100'])->assertCreated()->json('id');
+        $id = $this->invoice($customer, [[$this->piece, '3', '1.15']], '3.00')->assertCreated()->json('id');
+        $line = $this->send('GET', "sales/$id")->assertJsonPath('due', '3.000')->json('lines.0.id');
+
+        // A quotation shows the same total as the invoice made from it.
+        $this->send('POST', 'sales-documents', ['uuid' => (string) Str::uuid(), 'type' => 'quotation', 'branch_id' => $this->branch, 'customer_id' => $customer, 'document_date' => now()->toDateString(), 'expected_total' => '3.00',
+            'lines' => [['product_unit_id' => $this->piece, 'quantity' => '3', 'unit_price' => '1.15']]])->assertCreated()->assertJsonPath('total', '3.000');
+
+        // A credit note takes off exactly what was typed in. The last return clears the bill, also when the coin has changed since.
+        $this->send('POST', "sales/$id/credit-notes", ['uuid' => (string) Str::uuid(), 'reason' => 'Late', 'method' => 'bank', 'lines' => [['sale_line_id' => $line, 'amount' => '0.30']]])->assertCreated()->assertJsonPath('total', '0.300');
+        $this->roundTo('0.000')->assertOk();
+        $last = $this->giveBack($id, [[$line, '3']], ['method' => 'bank'])->assertCreated()->json();
+        $this->assertEquals(2.70, (float) $last['total']);
+        $this->send('GET', "sales/$id")->assertJsonPath('due', '0.000');
+        $this->assertBalances(['Accounts Receivable' => 0, 'Rounding Differences' => 0]);
+        $this->assertEquals(-0.45, (float) $this->send('GET', "sale-returns/{$last['id']}")->json('rounding'));
     }
 }

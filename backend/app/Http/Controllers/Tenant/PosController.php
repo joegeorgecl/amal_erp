@@ -98,6 +98,7 @@ class PosController extends Controller
         $expired = app(BatchService::class)->expired(Branch::with('company')->find($shift->branch_id));
 
         return response()->json([
+            'company' => $shift->branch->company->only('round_to', 'round_mode'),
             'categories' => Category::where(['company_id' => $shift->company_id, 'is_active' => true])->orderBy('name')->get(['id', 'parent_id', 'name', 'name_ar']),
             'walk_in' => Customer::where(['company_id' => $shift->company_id, 'is_walk_in' => true])->first(['id', 'name', 'name_ar', 'price_level', 'credit_limit']),
             'families' => ProductFamily::where('company_id', $shift->company_id)->get(['id', 'name', 'name_ar', 'options']),

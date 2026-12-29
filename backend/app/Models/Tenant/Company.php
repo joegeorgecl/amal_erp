@@ -10,7 +10,7 @@ class Company extends Model
 {
     protected $fillable = [
         'name', 'name_ar', 'registration_number', 'vat_number', 'country_code', 'currency',
-        'financial_year_start_month', 'address', 'city', 'phone', 'email', 'sales_terms', 'is_active',
+        'financial_year_start_month', 'address', 'city', 'phone', 'email', 'sales_terms', 'is_active', 'round_to', 'round_mode',
         ...self::BANK,
     ];
 
@@ -19,7 +19,7 @@ class Company extends Model
 
     protected $casts = ['is_active' => 'boolean', 'closed_until' => 'date:Y-m-d'];
 
-    protected $attributes = ['is_active' => true, 'country_code' => 'SA', 'currency' => 'SAR', 'financial_year_start_month' => 1];
+    protected $attributes = ['is_active' => true, 'country_code' => 'SA', 'currency' => 'SAR', 'financial_year_start_month' => 1, 'round_to' => '0.000', 'round_mode' => 'nearest'];
 
     public function timezone(): string
     {

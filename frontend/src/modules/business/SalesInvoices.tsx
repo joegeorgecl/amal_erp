@@ -6,8 +6,9 @@ import { FormSheet } from '../../components/FormSheet'
 import { Badge, Button, ErrorNote, Field, Input, Select, Switch, Table } from '../../components/ui'
 import { chosenPayload, chosenReady, pieces, SerialFields, SerialList } from '../../components/Serials'
 import { api, readError } from '../../lib/api'
-import { amount, money, plain } from '../../lib/countries'
+import { amount, decimalsOf, money, plain } from '../../lib/countries'
 import { useI18n } from '../../lib/i18n'
+import { rounding, scale, unscale } from '../pos/cart'
 import { Receipt } from '../pos/Receipt'
 import { methodNames, type Method, type ReturnDetail, type SaleDetail } from '../pos/types'
 import { livePayments } from './accounting'
@@ -85,6 +86,8 @@ const buyer = (customer: SaleDetail['customer']) => ({ label: 'Customer', name: 
 const day = (v: string) => v.slice(0, 10).split('-').reverse().join('/')
 const moment = (v: string) => new Date(v).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })
 
+const rounded = (value: string, cash: (v: string) => string): [string, string][] => (Number(value) ? [['Rounding', cash(value)]] : [])
+
 export function InvoiceA4({ sale }: { sale: SaleDetail }) {
   const { company, branch, customer } = sale
   const cash = (v: string) => amount(company.currency, v)
@@ -102,7 +105,7 @@ export function InvoiceA4({ sale }: { sale: SaleDetail }) {
         { header: 'Total', cell: (l) => cash(l.total), number: true },
       ]}
       totals={[
-        ...(Number(sale.discount) > 0 ? [['Discount', cash(sale.discount)] as [string, string]] : []), ['Before tax', cash(sale.net)], ['Tax', cash(sale.tax)],
+        ...(Number(sale.discount) > 0 ? [['Discount', cash(sale.discount)] as [string, string]] : []), ['Before tax', cash(sale.net)], ['Tax', cash(sale.tax)], ...rounded(sale.rounding, cash),
         ['Total', `${company.currency} ${cash(sale.total)}`], ...(Number(sale.due) > 0 ? [['Still to pay', cash(sale.due)] as [string, string]] : []),
       ]}
       note={[sale.note, branch.receipt_footer].filter(Boolean).join('\n')} terms={sale.terms} bank={company} sign={['Received by', 'Signature']} />
@@ -122,7 +125,7 @@ function CreditNoteA4({ note }: { note: ReturnDetail }) {
         { header: 'Tax', cell: (l) => <>{cash(l.tax)} <span className="text-slate-600">({Number(l.tax_rate)}%)</span></>, number: true },
         { header: 'Total', cell: (l) => cash(l.total), number: true },
       ]}
-      totals={[['Before tax', cash(note.net)], ['Tax', cash(note.tax)], ['Total', `${sale.company.currency} ${cash(note.total)}`], ...note.refunds.map((r) => [refundNames[r.method], cash(r.amount)] as [string, string])]} sign={['Received by', 'Signature']} />
+      totals={[['Before tax', cash(note.net)], ['Tax', cash(note.tax)], ...rounded(note.rounding, cash), ['Total', `${sale.company.currency} ${cash(note.total)}`], ...note.refunds.map((r) => [refundNames[r.method], cash(r.amount)] as [string, string])]} sign={['Received by', 'Signature']} />
   )
 }
 const refundNames: Record<Method, string> = { cash: 'Cash given back', card: 'Refunded to card', bank: 'Refunded by bank transfer', credit: 'Taken off what was owed' }
@@ -151,6 +154,7 @@ export function ReturnPage() {
         <div className="ms-auto w-full max-w-md space-y-2 text-sm">
           <Sum label="Before tax" value={cash(r.net)} />
           <Sum label="Tax" value={cash(r.tax)} />
+          {Number(r.rounding) !== 0 && <Sum label="Rounding" value={cash(r.rounding)} />}
           <Sum strong label="Total" value={cash(r.total)} />
           {r.refunds.map((x) => <Sum key={x.method} label={refundNames[x.method]} value={cash(x.amount)} />)}
         </div>
@@ -200,6 +204,7 @@ export function SalePage({ base }: { base: string }) {
       <div className="ms-auto w-full max-w-md space-y-2 text-sm">
         <Sum label="Before tax" value={cash(sale.net)} />
         <Sum label="Tax" value={cash(sale.tax)} />
+        {Number(sale.rounding) !== 0 && <Sum label="Rounding" value={cash(sale.rounding)} />}
         <Sum strong label="Total" value={cash(sale.total)} />
         {livePayments(sale.received).map((p) => <div key={p.id} className="flex justify-between text-slate-600"><span>{t('Paid')} · {t(methodNames[p.method])} · {p.paid_on ? date(p.paid_on) : when(sale.sold_at)} {p.reference}</span><span dir="ltr">{cash(p.amount)}</span></div>)}
         {sale.returns.map((r) => <div key={r.id} className="flex justify-between text-slate-600"><span>{t(r.kind === 'note' ? 'Credit Note' : 'Returned')} · {can('sales.view') || can('sales.return') ? <button type="button" className="font-mono text-brand underline" onClick={() => open(`${r.kind === 'note' && can('sales.view') ? '/credit-notes' : '/sales-returns'}/${r.id}`)}>{r.number}</button> : <span className="font-mono">{r.number}</span>} · {r.reason}</span><span dir="ltr">{cash(r.total)}</span></div>)}
@@ -232,7 +237,11 @@ function ReturnGoods({ sale, onClose }: { sale: SaleDetail; onClose: () => void 
   const need = (l: SaleDetail['lines'][number]) => pieces(quantities[l.id], l.factor)
   const numbered = lines.filter((l) => l.serials_out.length > 0)
   // For display only. The server works out the exact refund.
-  const refund = lines.reduce((s, l) => s + ((Number(l.total) - Number(l.credited)) * Number(quantities[l.id])) / (Number(l.quantity) - Number(l.returned)), 0)
+  const goods = lines.reduce((s, l) => s + ((Number(l.total) - Number(l.credited)) * Number(quantities[l.id])) / (Number(l.quantity) - Number(l.returned)), 0)
+  const places = decimalsOf(sale.company.currency)
+  const gone = scale((goods + sale.lines.reduce((s, l) => s + Number(l.credited), 0)).toFixed(4), places)
+  const target = gone >= scale(sale.net, places) + scale(sale.tax, places) ? scale(sale.total, places) : gone + rounding(gone, sale.company, places)
+  const refund = Math.max(0, Math.min(Number(unscale(target, places)), Number(sale.total)) - sale.returns.reduce((s, r) => s + Number(r.total), 0))
   const save = useMutation({
     mutationFn: async (print: boolean) => ({ print, id: (await api.post<{ id: number }>(`sales/${sale.id}/returns`, { uuid, reason, method, lines: lines.map((l) => ({ sale_line_id: l.id, quantity: quantities[l.id], restock, serials: chosenPayload(serials[l.id], need(l), l.serials_out) })) })).data.id }),
     onSuccess: async ({ id, print }) => { await client.invalidateQueries(); open(`/sales-returns/${id}`, print) },

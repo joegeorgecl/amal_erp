@@ -213,7 +213,7 @@ class SalesDocumentController extends DocumentController
         $manage = $this->can($user, self::MANAGE[$document->type], $document->branch);
 
         return [
-            ...$document->only('id', 'type', 'number', 'document_date', 'target_date', 'reference', 'note', 'terms', 'discount', 'net', 'tax', 'total', 'created_at', 'source_id'), 'status' => $status,
+            ...$document->only('id', 'type', 'number', 'document_date', 'target_date', 'reference', 'note', 'terms', 'discount', 'net', 'tax', 'rounding', 'total', 'created_at', 'source_id'), 'status' => $status,
             'source_number' => $document->source?->number, 'source_type' => $document->source?->type, 'branch_id' => $document->branch_id, 'branch' => $document->branch->name, 'user' => $document->user->name, 'salesperson' => ($document->salesperson ?? $document->user)->name, 'customer' => $this->customer($document),
             'lines' => $document->lines->map(fn ($l) => [
                 ...$l->only('id', 'name', 'name_ar', 'unit_name', 'quantity', 'unit_price', 'discount', 'tax_rate', 'price_includes_tax', 'net', 'tax', 'total', 'product_id'), 'done' => $done[SalesForm::key($l)] ?? '0', 'factor' => (float) $l->factor, 'tracks_serials' => isset($numbered[$l->product_id]),

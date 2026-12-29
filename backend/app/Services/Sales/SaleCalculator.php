@@ -2,11 +2,24 @@
 
 namespace App\Services\Sales;
 
+use App\Models\Tenant\Company;
 use App\Support\Money;
 
 /** Works out discounts and tax. frontend/src/modules/pos/cart.ts must give the same answers. */
 class SaleCalculator
 {
+    /** What is added to a total (or taken off, with a minus) to reach an amount that can be paid in coins. A small bill never becomes free. */
+    public static function rounding(int $total, Company $company, int $places): int
+    {
+        $step = Money::toMinor($company->round_to, $places);
+        if ($step <= 0) {
+            return 0;
+        }
+        $rounded = ($company->round_mode === 'down' ? intdiv($total, $step) : Money::mulDiv($total, 1, $step)) * $step;
+
+        return $rounded === 0 ? 0 : $rounded - $total;
+    }
+
     /**
      * @param  list<array{price: string, quantity: string, discount: string, rate: string, includes_tax: bool}>  $lines
      * @return array{lines: list<array{gross: int, discount: int, net: int, tax: int, total: int, full_net: int}>, discount: int, net: int, tax: int, total: int, full_net: int, discountable: int, valid: bool}

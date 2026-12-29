@@ -266,6 +266,6 @@ export function SalesReport() {
     extra={<Field label="Show by">{(id) => <Select id={id} className="w-40!" value={by} onChange={(e) => f.set({ by: e.target.value })}>{Object.entries(salesBy).map(([k, v]) => <option key={k} value={k}>{t(v)}</option>)}</Select>}</Field>}
     sheet={d && {
       columns: [{ header: salesBy[by], kind: by === 'day' ? 'date' : undefined }, { header: 'Bills', kind: 'number' }, { header: 'Quantity', kind: 'number' }, ...['Before tax', 'Tax', 'Total', 'Cost', 'Profit'].map((header) => ({ header, kind: 'money' as const }))],
-      lines: [...d.rows.map((r): Line => ({ id: r.id ?? 'none', cells: [r.name ? name({ name: r.name, name_ar: r.name_ar }) : t('None'), ...figures(r)] })), ...(d.rows.length ? [{ id: 'total', cells: [by === 'day' ? null : t('Total'), ...figures(d.totals)], style: 'grand' } as Line] : [])],
+      lines: [...d.rows.map((r): Line => ({ id: r.id ?? 'none', cells: [r.name ? name({ name: r.name, name_ar: r.name_ar }) : t('Rounding'), ...figures(r)] })), ...(d.rows.length ? [{ id: 'total', cells: [by === 'day' ? null : t('Total'), ...figures(d.totals)], style: 'grand' } as Line] : [])],
     }} />
 }

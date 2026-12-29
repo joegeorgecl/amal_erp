@@ -8,6 +8,7 @@ use App\Models\Tenant\Company;
 use App\Models\Tenant\JournalEntry;
 use App\Services\Access\AccessControl;
 use App\Services\Access\Scope;
+use App\Services\Accounting\PostingService;
 use App\Services\Companies\CompanySetup;
 use App\Services\Tenancy\PlanLimits;
 use App\Support\Iban;
@@ -31,7 +32,7 @@ class CompanyController extends Controller
 
         return response()->json(['data' => $query->get()->map(fn (Company $c) => [
             // Branch staff get the name only; full registration details need companies.view.
-            ...($this->access->allows($user, 'companies.view', Scope::company($c)) ? $c->toArray() : $c->only('id', 'name', 'name_ar', 'currency', 'sales_terms', 'is_active', ...Company::BANK)),
+            ...($this->access->allows($user, 'companies.view', Scope::company($c)) ? $c->toArray() : $c->only('id', 'name', 'name_ar', 'currency', 'sales_terms', 'is_active', 'round_to', 'round_mode', ...Company::BANK)),
             // What the user may do across this whole company, for showing and hiding buttons.
             'permissions' => array_values(array_filter(AccessControl::allPermissions(), fn ($p) => $this->access->allows($user, $p, Scope::company($c)))),
             'can_manage' => $this->access->allows($user, 'companies.manage', Scope::company($c)),
@@ -113,6 +114,11 @@ class CompanyController extends Controller
             'bank_iban' => ['nullable', 'string', fn ($attribute, $value, $fail) => Iban::valid($value) ? null : $fail('This IBAN is not correct. Compare it with the one from your bank.')],
             'bank_swift' => 'nullable|string|max:20|alpha_num:ascii',
             'is_active' => 'boolean',
+            'round_to' => [
+                'in:0.000,0.005,0.010,0.050,0.100,0.250,0.500,1.000',
+                fn ($attribute, $value, $fail) => $value === '0.005' && PostingService::decimals((string) $request->input('currency')) < 3 ? $fail('This currency has no coin that small.') : null,
+            ],
+            'round_mode' => 'in:nearest,down',
         ]);
     }
 }

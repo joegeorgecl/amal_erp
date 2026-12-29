@@ -73,7 +73,7 @@ class SaleService
                     $line['price'] = $this->unitPrice($units[$line['product_unit_id']], $customer);
                 }
                 unset($line);
-                $bill = $this->price($units, $data, $places);
+                $bill = $this->price($company, $units, $data, $places);
                 $this->checkMinimum($user, $units, $customer, $data['lines'], $bill, null, $places);
             } else {
                 [$units, $bill, $data] = $this->priced($user, $branch, $customer, $data, $mayDiscount, $document);
@@ -95,7 +95,7 @@ class SaleService
             $sale = Sale::create([
                 'company_id' => $company->id, 'branch_id' => $branch->id, 'shift_id' => $shift?->id, 'client_uuid' => $data['uuid'],
                 'number' => Sequence::number($branch, 'INV'), 'customer_id' => $customer->id, 'user_id' => $user->id,
-                'discount' => $money($bill['discount']), 'net' => $money($bill['net']), 'tax' => $money($bill['tax']), 'total' => $money($bill['total']),
+                'discount' => $money($bill['discount']), 'net' => $money($bill['net']), 'tax' => $money($bill['tax']), 'rounding' => $money($bill['rounding']), 'total' => $money($bill['total']),
                 'tendered' => $money($tendered), 'change' => $money($change), 'sold_at' => now(),
                 'due_date' => isset($payments['credit']) ? ($data['due_date'] ?? Company::dueAfter($company->today(), $customer->credit_days)) : null,
                 'terms' => $data['terms'] ?? null, 'salesperson_id' => $this->seller($company->id, $data['salesperson_id'] ?? null), 'reference' => $data['reference'] ?? null, 'note' => $data['note'] ?? null,
@@ -135,6 +135,7 @@ class SaleService
                 ['account' => 'sales_discount', 'debit' => $money($bill['full_net'] - $bill['net'])],
                 ['account' => 'sales', 'credit' => $money($bill['full_net'])],
                 ['account' => 'vat_output', 'credit' => $money($bill['tax'])],
+                ['account' => 'rounding', $bill['rounding'] < 0 ? 'debit' : 'credit' => $money(abs($bill['rounding']))],
                 ['account' => 'cost_of_goods_sold', 'debit' => $money($cost)],
                 ['account' => $delivery ? 'goods_delivered' : 'inventory', 'credit' => $money($cost)],
             );
@@ -238,7 +239,7 @@ class SaleService
             $this->checkPromised($units, $customer, $data, $agreed, $places);
         }
 
-        $bill = $this->price($units, $data, $places);
+        $bill = $this->price($branch->company, $units, $data, $places);
         $this->checkMinimum($user, $units, $customer, $data['lines'], $bill, $agreed, $places);
 
         return [$units, $bill, $data];
@@ -376,6 +377,18 @@ class SaleService
                 $rows[] = $row;
             }
 
+            // Refunds are rounded like bills. Counted over all returns of the bill, so together they never pay back more than was paid, and the last one leaves nothing.
+            $paid = Money::signed($sale->total, $places);
+            $before = Money::signed($sale->returns()->sum('total'), $places);
+            $gone = $already->sum(fn ($a) => Money::signed($a->net, $places) + Money::signed($a->tax, $places)) + $sum['total'];
+            $target = match (true) {
+                $gone >= Money::signed($sale->net, $places) + Money::signed($sale->tax, $places) => $paid,
+                $note => $before + $sum['total'],
+                default => $gone + SaleCalculator::rounding($gone, $branch->company, $places),
+            };
+            $rounding = max(0, min($target, $paid) - $before) - $sum['total'];
+            $sum['total'] += $rounding;
+
             // Whatever the customer still owes for this bill is cancelled first. Only money really paid is handed back.
             $owed = max(0, Money::signed($sale->payments()->where('method', 'credit')->sum('amount'), $places));
             $refunds = array_filter(['credit' => min($owed, $sum['total'])]);
@@ -391,7 +404,7 @@ class SaleService
             $return = SaleReturn::create([
                 'company_id' => $sale->company_id, 'branch_id' => $branch->id, 'sale_id' => $sale->id, 'client_uuid' => $data['uuid'],
                 'kind' => $note ? 'note' : 'return', 'number' => Sequence::number($branch, $note ? 'CN' : 'SRN'), 'user_id' => $user->id, 'reason' => $data['reason'],
-                'net' => $money($sum['net']), 'tax' => $money($sum['tax']), 'total' => $money($sum['total']), 'returned_at' => now(),
+                'net' => $money($sum['net']), 'tax' => $money($sum['tax']), 'rounding' => $money($rounding), 'total' => $money($sum['total']), 'returned_at' => now(),
             ]);
             foreach ($rows as $row) {
                 $product = $products[$row['line']->product_id];
@@ -413,6 +426,7 @@ class SaleService
             $entries = [
                 ['account' => $note ? 'sales_discount' : 'sales_returns', 'debit' => $money($sum['net'])],
                 ['account' => 'vat_output', 'debit' => $money($sum['tax'])],
+                ['account' => 'rounding', $rounding < 0 ? 'credit' : 'debit' => $money(abs($rounding))],
                 ['account' => 'inventory', 'debit' => $money($sum['cost'])],
                 ['account' => 'cost_of_goods_sold', 'credit' => $money($sum['cost'])],
             ];
@@ -520,7 +534,7 @@ class SaleService
         return $units;
     }
 
-    private function price(Collection $units, array $data, int $places): array
+    private function price(Company $company, Collection $units, array $data, int $places): array
     {
         $lines = [];
         foreach ($data['lines'] as $l) {
@@ -537,6 +551,8 @@ class SaleService
         if (! $bill['valid']) {
             throw new ApiException('invalid_discount', 'The discount is larger than the amount.');
         }
+        $bill['rounding'] = SaleCalculator::rounding($bill['total'], $company, $places);
+        $bill['total'] += $bill['rounding'];
         if ($bill['total'] !== Money::toMinor($data['expected_total'], $places)) {
             throw new ApiException('price_changed', 'A price or tax rate has changed. Check the new total and take the payment again.', 409);
         }

@@ -49,6 +49,15 @@ export function calculate(lines: CalcLine[], billDiscount: string, places: numbe
   return out
 }
 
+/** What is added to a total to reach an amount that can be paid in coins. The same rule as SaleCalculator::rounding(). */
+export type RoundOff = { round_to?: string; round_mode?: string }
+export function rounding(total: bigint, { round_to = '0', round_mode }: RoundOff, places: number): bigint {
+  const step = scale(round_to, places)
+  if (step <= 0n) return 0n
+  const rounded = (round_mode === 'down' ? total / step : mulDiv(total, 1n, step)) * step
+  return rounded === 0n ? 0n : rounded - total
+}
+
 /** The lowest price of a line whose discounts went too far, or null. The same rule as SaleService::checkMinimum(). */
 export function belowMinimum(line: Totals['lines'][number] | undefined, quantity: string, usual: string, minimum: string | null | undefined, places: number): string | null {
   if (!line || minimum === null || minimum === undefined) return null
@@ -57,6 +66,7 @@ export function belowMinimum(line: Totals['lines'][number] | undefined, quantity
 }
 
 export function unscale(value: bigint, places: number): string {
+  if (value < 0n) return `-${unscale(-value, places)}`
   const digits = value.toString().padStart(places + 1, '0')
   return `${digits.slice(0, -places)}.${digits.slice(-places)}`
 }

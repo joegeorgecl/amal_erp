@@ -27,7 +27,7 @@ class TradeReports
 
     public function __construct(private Company $company, private ?int $branchId = null) {}
 
-    /** What was sold, less what came back. */
+    /** What was sold, less what came back. Rounding belongs to the bill and not to one product. */
     public function sales(string $from, string $to, string $by): array
     {
         [$key, $name, $nameAr] = [
@@ -35,7 +35,7 @@ class TradeReports
             'customer' => ['c.id', 'c.name', 'c.name_ar'], 'user' => ['u.id', 'u.name', 'NULL::text'], 'branch' => ['b.id', 'b.name', 'b.name_ar'],
         ][$by];
         $sums = 'count(DISTINCT x.bill) AS bills, sum(x.quantity) AS quantity, sum(x.net) AS net, sum(x.tax) AS tax, sum(x.total) AS total, sum(x.cost) AS cost, sum(x.net - x.cost) AS profit';
-        $query = fn () => $this->sold()->whereBetween('x.day', [$from, $to])->join('products as p', 'p.id', 'x.product_id')->leftJoin('categories as g', 'g.id', 'p.category_id')
+        $query = fn () => $this->sold()->whereBetween('x.day', [$from, $to])->leftJoin('products as p', 'p.id', 'x.product_id')->leftJoin('categories as g', 'g.id', 'p.category_id')
             ->join('customers as c', 'c.id', 'x.customer_id')->join('users as u', 'u.id', 'x.user_id')->join('branches as b', 'b.id', 'x.branch_id');
 
         return [...$this->list($query()->groupByRaw("$key, $name, $nameAr")->selectRaw("$key AS id, $name AS name, $nameAr AS name_ar, $sums")->orderByRaw($by === 'day' ? '1' : 'sum(x.net) DESC, 1')),
@@ -165,7 +165,7 @@ class TradeReports
             'totals' => $query()->selectRaw('COALESCE(sum(m.value), 0) AS value')->first()];
     }
 
-    /** Every sold line as `x`, and every returned line with a minus. */
+    /** Every sold line as `x`, and every returned line with a minus. The rounding of a bill is a line without a product. */
     private function sold(): Builder
     {
         $who = 's.branch_id, COALESCE(s.salesperson_id, s.user_id) AS user_id, s.customer_id, l.product_id';
@@ -174,7 +174,13 @@ class TradeReports
         $back = $this->owned('sales as s', 's')->join('sale_returns as r', 'r.sale_id', 's.id')->join('sale_return_lines as z', 'z.sale_return_id', 'r.id')->join('sale_lines as l', 'l.id', 'z.sale_line_id')
             ->selectRaw("r.kind, r.id AS document_id, r.number, {$this->day('r.returned_at')} AS day, NULL::bigint AS bill, $who, -z.quantity * l.factor AS quantity, -z.net, -z.tax, -z.total, -z.cost");
 
-        return DB::query()->fromSub($sold->unionAll($back), 'x');
+        $who = 's.branch_id, COALESCE(s.salesperson_id, s.user_id) AS user_id, s.customer_id, NULL::bigint AS product_id, 0::numeric AS quantity, 0::numeric AS net, 0::numeric AS tax';
+        $rounded = $this->owned('sales as s', 's')->where('s.rounding', '<>', 0)
+            ->selectRaw("CASE WHEN s.shift_id IS NULL THEN 'invoice' ELSE 'till' END AS kind, s.id AS document_id, s.number, {$this->day('s.sold_at')} AS day, s.id AS bill, $who, s.rounding AS total, 0::numeric AS cost");
+        $roundedBack = $this->owned('sales as s', 's')->join('sale_returns as r', 'r.sale_id', 's.id')->where('r.rounding', '<>', 0)
+            ->selectRaw("r.kind, r.id AS document_id, r.number, {$this->day('r.returned_at')} AS day, NULL::bigint AS bill, $who, -r.rounding AS total, 0::numeric AS cost");
+
+        return DB::query()->fromSub($this->union([$sold, $back, $rounded, $roundedBack]), 'x');
     }
 
     /** The name of each product's basic unit. */

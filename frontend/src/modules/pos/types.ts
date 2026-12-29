@@ -4,7 +4,7 @@ export type PosUnit = { id: number; name: string; name_ar: string | null; factor
 export type PosProduct = { id: number; sku: string; name: string; name_ar: string | null; category_id: number; family_id: number | null; variant: string[] | null; includes_tax: boolean; tracks_serials: boolean; tax_rate: string; stock: number | null; units: PosUnit[] }
 export type PosCustomer = { id: number; name: string; name_ar: string | null; price_level: string; credit_limit: string | null; code?: string; mobile?: string | null }
 export type PosFamily = { id: number; name: string; name_ar: string | null; options: { name: string; values: string[] }[] }
-export type Catalog = { families: PosFamily[]; categories: { id: number; parent_id: number | null; name: string; name_ar: string | null }[]; walk_in: PosCustomer; products: PosProduct[] }
+export type Catalog = { company: { round_to: string; round_mode: string }; families: PosFamily[]; categories: { id: number; parent_id: number | null; name: string; name_ar: string | null }[]; walk_in: PosCustomer; products: PosProduct[] }
 export type Shift = {
   id: number
   opened_at: string
@@ -24,6 +24,7 @@ export type SaleDetail = {
   discount: string
   net: string
   tax: string
+  rounding: string
   total: string
   tendered: string
   change: string
@@ -35,7 +36,7 @@ export type SaleDetail = {
   is_invoice: boolean
   document_number: string | null
   delivery_number: string | null
-  company: { name: string; name_ar: string | null; vat_number: string | null; registration_number: string | null; currency: string; country_code: string } & BankDetails
+  company: { name: string; name_ar: string | null; vat_number: string | null; registration_number: string | null; currency: string; country_code: string; round_to: string; round_mode: string } & BankDetails
   branch: { name: string; name_ar: string | null; address: string | null; city: string | null; phone: string | null; receipt_header: string | null; receipt_footer: string | null; receipt_width: number }
   cashier: string
   salesperson: string
@@ -59,6 +60,7 @@ export type ReturnDetail = {
   reason: string
   net: string
   tax: string
+  rounding: string
   total: string
   user: string
   sale: SaleDetail

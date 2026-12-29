@@ -22,7 +22,7 @@ const words = {
 type Row = { id: number; number: string; document_date: string; target_date: string | null; reference: string | null; total: string; customer: string; branch: string; user: string; status: string }
 type Party = { id: number; name: string; name_ar: string | null; vat_number: string | null; mobile: string | null; building_number: string | null; street: string | null; district: string | null; city: string | null; postal_code: string | null }
 type Document = Omit<Row, 'customer'> & {
-  type: Type; branch_id: number; note: string | null; terms: string | null; salesperson: string; discount: string; net: string; tax: string; created_at: string; source_id: number | null; source_number: string | null; source_type: Type | null; customer: Party
+  type: Type; branch_id: number; note: string | null; terms: string | null; salesperson: string; discount: string; net: string; tax: string; rounding: string; created_at: string; source_id: number | null; source_number: string | null; source_type: Type | null; customer: Party
   lines: { id: number; name: string; name_ar: string | null; unit_name: string; quantity: string; unit_price: string; discount: string; tax_rate: string; price_includes_tax: boolean; net: string; tax: string; total: string; done: string; product_id: number; factor: number; tracks_serials: boolean }[]
   deliveries: { id: number; number: string; created_at: string; status: string }[]
   sales: { id: number; number: string; total: string; sold_at: string }[]
@@ -103,6 +103,7 @@ export function SalesDocumentPage({ type }: { type: Type }) {
           {Number(d.discount) > 0 && <Sum label="Discount on the whole bill" value={money(company.currency, d.discount)} />}
           <Sum label="Before tax" value={money(company.currency, d.net)} />
           <Sum label="Tax" value={money(company.currency, d.tax)} />
+          {Number(d.rounding) !== 0 && <Sum label="Rounding" value={money(company.currency, d.rounding)} />}
           <Sum strong label="Total" value={money(company.currency, d.total)} />
         </div>
         {d.terms && <Panel title="Terms and conditions"><p dir="auto" className="text-sm whitespace-pre-line">{d.terms}</p></Panel>}
@@ -139,7 +140,7 @@ function DocumentPrint({ document: d }: { document: Document }) {
         { header: 'Tax', cell: (l) => <>{cash(l.tax)} <span className="text-slate-600">({Number(l.tax_rate)}%)</span></>, number: true },
         { header: 'Total', cell: (l) => cash(l.total), number: true },
       ]}
-      totals={[...(Number(d.discount) > 0 ? [['Discount', cash(d.discount)] as [string, string]] : []), ['Before tax', cash(d.net)], ['Tax', cash(d.tax)], ['Total', `${company.currency} ${cash(d.total)}`]]} note={d.note} terms={d.terms} bank={company} sign={['Approved by', 'Signature']} />
+      totals={[...(Number(d.discount) > 0 ? [['Discount', cash(d.discount)] as [string, string]] : []), ['Before tax', cash(d.net)], ['Tax', cash(d.tax)], ...(Number(d.rounding) ? [['Rounding', cash(d.rounding)] as [string, string]] : []), ['Total', `${company.currency} ${cash(d.total)}`]]} note={d.note} terms={d.terms} bank={company} sign={['Approved by', 'Signature']} />
   )
 }
 

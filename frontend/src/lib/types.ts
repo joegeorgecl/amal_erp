@@ -29,6 +29,8 @@ export type Company = {
   phone?: string | null
   email?: string | null
   sales_terms?: string | null
+  round_to?: string
+  round_mode?: string
   bank_name?: string | null
   bank_account_name?: string | null
   bank_account_number?: string | null

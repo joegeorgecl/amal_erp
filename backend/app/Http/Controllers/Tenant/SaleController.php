@@ -187,7 +187,7 @@ class SaleController extends Controller
         $serials = SerialService::onLines($return->lines->sortBy('id')->map->line, SerialService::of('sale_return', $return->id));
 
         return response()->json([
-            ...$return->only('id', 'kind', 'number', 'returned_at', 'reason', 'net', 'tax', 'total'), 'user' => $return->user->name, 'sale' => $this->present($return->sale, $request),
+            ...$return->only('id', 'kind', 'number', 'returned_at', 'reason', 'net', 'tax', 'rounding', 'total'), 'user' => $return->user->name, 'sale' => $this->present($return->sale, $request),
             'lines' => $return->lines->sortBy('id')->values()->map(fn ($l) => [...$l->line->only('name', 'name_ar', 'unit_name', 'unit_price', 'tax_rate', 'exemption_reason'), ...$l->only('id', 'quantity', 'net', 'tax', 'total'), 'serials' => $serials[$l->sale_line_id]]),
             'refunds' => $return->payments->map(fn ($p) => ['method' => $p->method, 'amount' => ltrim($p->amount, '-')]),
         ]);
@@ -219,8 +219,8 @@ class SaleController extends Controller
         $due = bcadd((string) $sale->payments()->where('method', 'credit')->sum('amount'), '0', 3);
 
         return [
-            ...$sale->only('id', 'number', 'sold_at', 'discount', 'net', 'tax', 'total', 'tendered', 'change', 'due_date', 'reference', 'note', 'terms'), 'is_invoice' => $sale->shift_id === null, 'document_number' => $sale->document?->number, 'delivery_number' => $sale->delivery?->number, 'due' => $due,
-            'company' => $sale->branch->company->only('name', 'name_ar', 'vat_number', 'registration_number', 'currency', 'country_code', ...($sale->shift_id === null ? Company::BANK : [])),
+            ...$sale->only('id', 'number', 'sold_at', 'discount', 'net', 'tax', 'rounding', 'total', 'tendered', 'change', 'due_date', 'reference', 'note', 'terms'), 'is_invoice' => $sale->shift_id === null, 'document_number' => $sale->document?->number, 'delivery_number' => $sale->delivery?->number, 'due' => $due,
+            'company' => $sale->branch->company->only('name', 'name_ar', 'vat_number', 'registration_number', 'currency', 'country_code', 'round_to', 'round_mode', ...($sale->shift_id === null ? Company::BANK : [])),
             'branch' => $sale->branch->only('name', 'name_ar', 'address', 'city', 'phone', 'receipt_header', 'receipt_footer', 'receipt_width'),
             'cashier' => $sale->user->name, 'salesperson' => ($sale->salesperson ?? $sale->user)->name,
             'customer' => $sale->customer->only('name', 'name_ar', 'vat_number', 'type', 'is_walk_in', 'mobile', 'building_number', 'street', 'district', 'city', 'postal_code'),

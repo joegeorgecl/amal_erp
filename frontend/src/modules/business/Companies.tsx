@@ -3,13 +3,15 @@ import { useState } from 'react'
 import { FormSheet, type FieldDef, type Values } from '../../components/FormSheet'
 import { Badge, Button, PageHeader, Table } from '../../components/ui'
 import { api, readError } from '../../lib/api'
-import { countries, currencies } from '../../lib/countries'
+import { countries, currencies, plain } from '../../lib/countries'
 import { useI18n } from '../../lib/i18n'
 import type { Company } from '../../lib/types'
 import { useCompanies, useCompany, useMe } from './data'
 
 const months = Array.from({ length: 12 }, (_, i) => ({ value: i + 1, label: new Date(2026, i, 1).toLocaleString('en', { month: 'long' }) }))
-const fields: FieldDef[] = [
+const steps = ['0.000', '0.005', '0.010', '0.050', '0.100', '0.250', '0.500', '1.000']
+const modes: Record<string, string> = { nearest: 'To the nearest', down: 'Always down' }
+const fieldsIn = (t: (text: string) => string): FieldDef[] => [
   { name: 'name', label: 'Name', required: true },
   { name: 'name_ar', label: 'Name (Arabic)', rtl: true },
   { name: 'registration_number', label: 'Registration number', half: true },
@@ -17,6 +19,8 @@ const fields: FieldDef[] = [
   { name: 'country_code', label: 'Country', type: 'select', required: true, half: true, options: countries },
   { name: 'currency', label: 'Currency', type: 'select', required: true, half: true, options: currencies },
   { name: 'financial_year_start_month', label: 'Financial year starts', type: 'select', required: true, options: months },
+  { name: 'round_to', label: 'Round bill totals to', type: 'select', required: true, half: true, options: steps.map((s) => ({ value: s, label: Number(s) ? plain(s) : t('No rounding') })), hint: 'The smallest coin your customers pay with. VAT does not change.' },
+  { name: 'round_mode', label: 'How to round', type: 'select', required: true, half: true, options: Object.entries(modes).map(([value, label]) => ({ value, label: t(label) })), show: (v) => Number(v.round_to) > 0 },
   { name: 'address', label: 'Address' },
   { name: 'city', label: 'City', half: true },
   { name: 'phone', label: 'Phone', half: true },
@@ -39,6 +43,7 @@ export function CompanyProfile() {
     ['Name', company.name], ['Name (Arabic)', company.name_ar], ['Registration number', company.registration_number], ['VAT number', company.vat_number],
     ['Country', countries.find((c) => c.value === company.country_code)?.label], ['Currency', company.currency],
     ['Financial year starts', months[(company.financial_year_start_month ?? 1) - 1].label],
+    ['Round bill totals to', Number(company.round_to) ? `${plain(company.round_to!)} · ${t(modes[company.round_mode!])}` : t('No rounding')],
     ['Address', [company.address, company.city].filter(Boolean).join(', ')], ['Phone', company.phone], ['Email', company.email], ['Terms and conditions', company.sales_terms],
     ['Bank name', company.bank_name], ['Account holder', company.bank_account_name], ['IBAN', company.bank_iban], ['Account number', company.bank_account_number], ['SWIFT or IFSC code', company.bank_swift],
   ]
@@ -51,7 +56,7 @@ export function CompanyProfile() {
       <dl className="grid max-w-3xl rounded-lg border border-slate-200 sm:grid-cols-2">
         {rows.map(([label, value]) => <div key={label} className="border-b border-slate-100 p-4"><dt className="text-xs text-slate-500">{t(label)}</dt><dd className="mt-1 font-medium whitespace-pre-line">{value || '–'}</dd></div>)}
       </dl>
-      {editing && <FormSheet title="Edit Company" fields={fields} initial={{ ...company }} onClose={() => setEditing(false)}
+      {editing && <FormSheet title="Edit Company" fields={fieldsIn(t)} initial={{ ...company }} onClose={() => setEditing(false)}
         onSubmit={async (v) => { await api.put(`companies/${company.id}`, { ...v, is_active: true }); await client.invalidateQueries() }} />}
     </>
   )
@@ -81,8 +86,8 @@ export function Companies() {
         { header: 'Status', cell: (c) => <Badge tone={c.is_active ? 'green' : 'slate'}>{t(c.is_active ? 'Active' : 'Inactive')}</Badge> },
         { header: '', cell: (c) => c.can_manage && <Button variant="ghost" onClick={() => setEditing(c)}>{t('Edit')}</Button> },
       ]} />
-      {editing && <FormSheet title={editing === 'new' ? 'Add Company' : 'Edit Company'} fields={[...fields, { name: 'is_active', label: 'Active', type: 'switch' }]} onSubmit={save} onClose={() => setEditing(null)}
-        initial={editing === 'new' ? { country_code: 'SA', currency: 'SAR', financial_year_start_month: 1, is_active: true } : { ...editing }} />}
+      {editing && <FormSheet title={editing === 'new' ? 'Add Company' : 'Edit Company'} fields={[...fieldsIn(t), { name: 'is_active', label: 'Active', type: 'switch' }]} onSubmit={save} onClose={() => setEditing(null)}
+        initial={editing === 'new' ? { country_code: 'SA', currency: 'SAR', financial_year_start_month: 1, round_to: '0.000', round_mode: 'nearest', is_active: true } : { ...editing }} />}
     </>
   )
 }
