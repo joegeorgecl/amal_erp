@@ -116,7 +116,7 @@ class TradeReports
         return [...$list, 'opening' => $opening, 'came' => $sums->came, 'went' => $sums->went, 'closing' => bcadd($opening, bcsub($sums->came, $sums->went, 6), 6)];
     }
 
-    /** Products at or below their reorder level in each branch, with what is already on its way. */
+    /** Products at or below their reorder level in each branch, with what is already on its way. `short` fills up to the maximum, if there is one. */
     public function reorder(): array
     {
         $branches = fn (Builder $q, string $column) => $q->when($this->branchId, fn ($q) => $q->where($column, $this->branchId));
@@ -133,7 +133,7 @@ class TradeReports
             ->leftJoinSub($coming, 'c', fn ($j) => $j->on('c.product_id', 'p.id')->on('c.branch_id', 'b.id'))->leftJoinSub($this->baseUnits(), 'bu', 'bu.product_id', 'p.id')
             ->whereRaw('COALESCE(s.quantity, 0) <= p.reorder_level')->orderBy('p.name')->orderBy('p.id')->orderBy('b.id')
             ->selectRaw("p.id || '-' || b.id AS id, p.sku, p.name, p.name_ar, bu.unit, b.name AS branch, COALESCE(s.quantity, 0) AS stock, p.reorder_level, COALESCE(c.quantity, 0) AS coming,
-                GREATEST(p.reorder_level - COALESCE(s.quantity, 0) - COALESCE(c.quantity, 0), 0) AS short,
+                GREATEST(COALESCE(p.max_stock, p.reorder_level) - COALESCE(s.quantity, 0) - COALESCE(c.quantity, 0), 0) AS short,
                 (SELECT v.name FROM purchase_lines l JOIN purchases s ON s.id = l.purchase_id JOIN vendors v ON v.id = s.vendor_id WHERE l.product_id = p.id ORDER BY s.invoice_date DESC, s.id DESC LIMIT 1) AS vendor"));
     }
 

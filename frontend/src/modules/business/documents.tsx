@@ -10,7 +10,7 @@ import { calculate, scale, unscale } from '../pos/cart'
 import { useAll, useBranches, useCompany } from './data'
 import type { Batch, BatchInput } from './Expiry'
 
-export type PickUnit = { id: number; name: string; factor: number; barcode?: string | null; is_base?: boolean; selling_price?: string; wholesale_price?: string | null }
+export type PickUnit = { id: number; name: string; factor: number; barcode?: string | null; is_base?: boolean; selling_price?: string; wholesale_price?: string | null; min_price?: string | null }
 export type PickProduct = { id: number; name: string; name_ar: string | null; sku?: string; cost_price?: string; tax_rate: number; includes_tax?: boolean; stock?: number | null; tracks_expiry?: boolean; tracks_serials?: boolean; batches?: Batch[]; units: PickUnit[] }
 export type DocLine = { key: number; product: PickProduct; unit: number; quantity: string; price: string; discount: string; batches?: BatchInput[]; batch?: number; serials?: string[] }
 /** How many single pieces a line is, for products with serial numbers. */

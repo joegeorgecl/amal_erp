@@ -7,9 +7,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class ProductUnit extends Model
 {
-    protected $fillable = ['company_id', 'product_id', 'unit_id', 'is_base', 'factor', 'selling_price', 'wholesale_price', 'barcode'];
+    protected $fillable = ['company_id', 'product_id', 'unit_id', 'is_base', 'factor', 'selling_price', 'wholesale_price', 'min_price', 'barcode'];
 
-    protected $casts = ['is_base' => 'boolean', 'factor' => 'float', 'selling_price' => 'decimal:3', 'wholesale_price' => 'decimal:3'];
+    protected $casts = ['is_base' => 'boolean', 'factor' => 'float', 'selling_price' => 'decimal:3', 'wholesale_price' => 'decimal:3', 'min_price' => 'decimal:3'];
 
     public function product(): BelongsTo
     {

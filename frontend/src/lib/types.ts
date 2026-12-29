@@ -139,6 +139,7 @@ export type ProductUnit = {
   factor: number
   selling_price: string
   wholesale_price: string | null
+  min_price: string | null
   barcode: string | null
   unit: { id: number; name: string; code: string }
 }
@@ -152,6 +153,7 @@ export type Product = Master & {
   category: { id: number; name: string }
   brand: { id: number; name: string } | null
   reorder_level: string | null
+  max_stock: string | null
   tracks_expiry: boolean
   tax_group: { id: number; name: string; rate: number }
   units: ProductUnit[]

@@ -9,7 +9,7 @@ import { SerialFields } from '../../components/Serials'
 import { api, readError } from '../../lib/api'
 import { amount, decimalsOf, money, plain } from '../../lib/countries'
 import { useI18n } from '../../lib/i18n'
-import { calculate, scale, unscale } from '../pos/cart'
+import { belowMinimum, calculate, scale, unscale } from '../pos/cart'
 import { methodNames, type Method } from '../pos/types'
 import { useCompany, useMe } from './data'
 import { addLine, BranchField, dueAfter, LineTable, piecesOf, ProductPicker, serialsReady, Sum, today, useBranchChoice, type DocLine, type PickProduct, type PickUnit } from './documents'
@@ -125,6 +125,7 @@ function SalesForm({ kind, source, edit, from, delivery }: { kind: Kind; source?
   const index = new Map(lines.map((l, i) => [l.key, i]))
   const unpaid = totals.total - (method ? scale(paid || total, places) : 0n)
   const unitOf = (l: DocLine) => l.product.units.find((u) => u.id === l.unit)!
+  const cheap = (l: DocLine) => (delivery || !totals.valid ? null : belowMinimum(totals.lines[index.get(l.key)!], l.quantity, usual(unitOf(l), customer), unitOf(l).min_price, places))
   const short = (l: DocLine) => !delivery && typeof l.product.stock === 'number' && Number(l.quantity) * unitOf(l).factor > l.product.stock
 
   const delivery_charge = options?.delivery
@@ -190,7 +191,7 @@ function SalesForm({ kind, source, edit, from, delivery }: { kind: Kind; source?
           {!delivery && <ProductPicker source="sales-invoices/products" branchId={branchId} onPick={(p, u) => setLines((all) => addLine(all, p, u, usual(u, customer)))} />}
           <LineTable lines={lines} setLines={setLines} detail={(l, change) => invoice && !delivery && l.product.tracks_serials && <SerialFields name={l.product.name} branchId={branchId} productId={l.product.id} value={l.serials} need={piecesOf(l)} onChange={(serials) => change({ serials })} />} locked={!!delivery} free={(l) => l.product.id === delivery_charge?.id && !start.some((s) => s.key === l.key)} onUnit={(_, u) => ({ price: usual(u, customer) })} cells={[
             ...(delivery ? [] : [{ header: 'In stock', cell: (l: DocLine) => <span className={short(l) ? 'font-semibold text-red-600' : 'text-slate-500'}>{typeof l.product.stock === 'number' ? Math.floor((l.product.stock / unitOf(l).factor) * 1000) / 1000 : '–'}</span> }]),
-            { header: 'Price', cell: (l, change) => <><Input type="number" min={0} step="any" required disabled={!mayDiscount} className="w-28!" aria-label={`${t('Price')} ${l.product.name}`} value={l.price} onChange={(e) => change({ price: e.target.value })} /><p className="mt-0.5 text-xs text-slate-400">{t(l.product.includes_tax ? 'Includes VAT' : 'Before VAT')}</p></> },
+            { header: 'Price', cell: (l, change) => <><Input type="number" min={0} step="any" required disabled={!mayDiscount} className="w-28!" aria-label={`${t('Price')} ${l.product.name}`} value={l.price} onChange={(e) => change({ price: e.target.value })} /><p className="mt-0.5 text-xs text-slate-400">{t(l.product.includes_tax ? 'Includes VAT' : 'Before VAT')}</p>{cheap(l) !== null && <p role="alert" className="text-xs whitespace-nowrap text-red-600">{t('Lowest price')} <span dir="ltr">{amount(company.currency, cheap(l)!)}</span></p>}</> },
             { header: 'Discount', cell: (l, change) => <Input type="number" min={0} step="any" disabled={!mayDiscount} placeholder="0" className="w-24!" aria-label={`${t('Discount')} ${l.product.name}`} value={l.discount} onChange={(e) => change({ discount: e.target.value })} /> },
             { header: 'Tax %', cell: (l) => `${l.product.tax_rate}%` },
             { header: 'Tax', cell: (l) => <span dir="ltr">{show(totals.lines[index.get(l.key)!]?.tax ?? 0n)}</span> },

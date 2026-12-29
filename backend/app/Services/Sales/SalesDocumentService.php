@@ -55,7 +55,7 @@ class SalesDocumentService
                 throw new ApiException('needs_customer', 'Choose a registered customer for an order.');
             }
             $places = PostingService::decimals($branch->company->currency);
-            [$units, $bill] = $this->sales->priced($branch, $customer, $data, $mayDiscount, $document ?? $source);
+            [$units, $bill] = $this->sales->priced($user, $branch, $customer, $data, $mayDiscount, $document ?? $source);
             $money = fn (int $minor) => Money::fromMinor($minor, $places);
             $values = [
                 'customer_id' => $type === 'draft' ? ($data['customer_id'] ?? null) : $customer->id, 'document_date' => $data['document_date'], 'target_date' => $data['target_date'] ?? null,

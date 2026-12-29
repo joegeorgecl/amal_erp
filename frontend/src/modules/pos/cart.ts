@@ -49,6 +49,13 @@ export function calculate(lines: CalcLine[], billDiscount: string, places: numbe
   return out
 }
 
+/** The lowest price of a line whose discounts went too far, or null. The same rule as SaleService::checkMinimum(). */
+export function belowMinimum(line: Totals['lines'][number] | undefined, quantity: string, usual: string, minimum: string | null | undefined, places: number): string | null {
+  if (!line || minimum === null || minimum === undefined) return null
+  const lowest = scale(usual, 3) < scale(minimum, 3) ? usual : minimum
+  return line.gross - line.discount < mulDiv(scale(lowest, 3) * scale(quantity, 3), 10n ** BigInt(places), 1000000n) ? lowest : null
+}
+
 export function unscale(value: bigint, places: number): string {
   const digits = value.toString().padStart(places + 1, '0')
   return `${digits.slice(0, -places)}.${digits.slice(-places)}`

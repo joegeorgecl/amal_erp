@@ -415,6 +415,9 @@ class AccountingTest extends TestCase
         $this->report('reorder', ['branch_id' => $second])->assertJsonCount(0, 'rows');
         $figures = fn () => array_map(floatval(...), array_intersect_key($this->report('reorder')->json('rows.0'), ['stock' => 1, 'reorder_level' => 1, 'coming' => 1, 'short' => 1]));
         $this->assertEquals(['stock' => 9, 'reorder_level' => 10, 'coming' => 0, 'short' => 1], $figures());
+        $this->t->run(fn () => DB::table('products')->where('id', $juice['id'])->update(['max_stock' => '25']));
+        $this->assertEquals(16, $figures()['short']); // fills up to the maximum
+        $this->t->run(fn () => DB::table('products')->where('id', $juice['id'])->update(['max_stock' => null]));
 
         // An order counts once it is approved, and only for what has not arrived
         $order = $this->send('POST', 'purchase-orders', ['uuid' => (string) Str::uuid(), 'branch_id' => $this->branch, 'vendor_id' => $this->vendor, 'with_tax' => true, 'prices_include_tax' => false, 'expected_total' => '17.25', 'order_date' => $this->today,

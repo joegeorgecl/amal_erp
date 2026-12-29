@@ -63,12 +63,22 @@ class ProductController extends MasterController
             'warranty_months' => 'nullable|integer|min:0|max:600',
             'cost_price' => 'nullable|numeric|min:0|max:999999999|decimal:0,4',
             'reorder_level' => 'nullable|numeric|min:0|max:999999999|decimal:0,3',
+            'max_stock' => ['nullable', 'numeric', 'gt:0', 'max:999999999', 'decimal:0,3', function ($attribute, $value, $fail) use ($request) {
+                if ((float) $value < (float) $request->input('reorder_level')) {
+                    $fail('The maximum stock cannot be less than the reorder level.');
+                }
+            }],
             'units' => 'required|array|min:1|max:10',
             'units.*.unit_id' => ['required', 'integer', 'distinct', $this->ref('units', $companyId)],
             'units.*.is_base' => 'required|boolean',
             'units.*.factor' => 'required|numeric|gt:0|max:999999999|decimal:0,6',
             'units.*.selling_price' => 'required|numeric|min:0|max:999999999|decimal:0,3',
             'units.*.wholesale_price' => 'nullable|numeric|min:0|max:999999999|decimal:0,3',
+            'units.*.min_price' => ['nullable', 'numeric', 'min:0', 'max:999999999', 'decimal:0,3', function ($attribute, $value, $fail) use ($request) {
+                if ((float) $value > (float) $request->input(str_replace('min_price', 'selling_price', $attribute))) {
+                    $fail('The lowest price cannot be more than the selling price.');
+                }
+            }],
             'units.*.barcode' => ['nullable', 'string', 'max:50', 'distinct', function ($attribute, $value, $fail) use ($companyId, $record) {
                 $other = ProductUnit::where('company_id', $companyId)->where('barcode', $value)->when($record, fn ($q) => $q->where('product_id', '!=', $record->id))->exists();
                 if ($other) {

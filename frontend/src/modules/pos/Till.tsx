@@ -7,7 +7,7 @@ import { pieces, SerialFields, SerialList } from '../../components/Serials'
 import { api, readError, session } from '../../lib/api'
 import { amount, decimalsOf, plain } from '../../lib/countries'
 import { useI18n } from '../../lib/i18n'
-import { calculate, discountAmount, scale, unscale } from './cart'
+import { belowMinimum, calculate, discountAmount, scale, unscale } from './cart'
 import { Payment } from './Payment'
 import { MenuLink } from './MenuLink'
 import { PrintButton, Receipt } from './Receipt'
@@ -54,7 +54,8 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
   const billDiscount = discountAmount(cart.discount, base.discountable, places)
   const totals = calculate(calcLines, billDiscount, places)
   const numbered = (r: (typeof rows)[number]) => !r.product.tracks_serials || (r.line.serials?.length ?? 0) === pieces(r.line.quantity, r.unit.factor)
-  const ready = rows.length > 0 && totals.valid && rows.every((r) => scale(r.line.quantity, 3) > 0n && numbered(r))
+  const cheap = rows.map(({ line, unit }, i) => belowMinimum(totals.lines[i], line.quantity, price(unit), unit.min_price, places))
+  const ready = rows.length > 0 && totals.valid && (shift.can.below_minimum || cheap.every((c) => c === null)) && rows.every((r) => scale(r.line.quantity, 3) > 0n && numbered(r))
   const money = (v: bigint) => amount(currency, unscale(v, places))
 
   const change = (index: number, patch: Partial<Line>) => setCart((c) => ({ ...c, lines: c.lines.map((l, i) => (i === index ? { ...l, ...patch } : l)) }))
@@ -215,6 +216,7 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
           <div className="space-y-1.5 border-t border-slate-200 p-4 text-sm">
             {shift.can.discount && rows.length > 0 && <label className="flex items-center justify-between"><span>{t('Bill discount')}</span><Input placeholder="5 / 10%" value={cart.discount} onChange={(e) => /^\d{0,9}(\.\d{0,3})?%?$/.test(e.target.value) && setCart((c) => ({ ...c, discount: e.target.value }))} className="h-8! w-28! text-end" /></label>}
             {!totals.valid && <p role="alert" className="text-xs text-red-600">{t('The discount is larger than the amount.')}</p>}
+            {totals.valid && rows.map(({ product, unit }, i) => cheap[i] !== null && <p key={unit.id} role="alert" className="text-xs text-red-600"><bdi>{name(product)}</bdi>: {t('Lowest price')} <span dir="ltr">{amount(currency, cheap[i])}</span></p>)}
             <p className="flex justify-between text-slate-500"><span>{t('Before tax')}</span><span dir="ltr">{money(totals.net)}</span></p>
             <p className="flex justify-between text-slate-500"><span>{t('Tax')}</span><span dir="ltr">{money(totals.tax)}</span></p>
             <p className="flex items-baseline justify-between pt-1 text-2xl font-bold"><span>{t('Total')}</span><span dir="ltr"><span className="text-sm">{currency}</span> {money(totals.total)}</span></p>

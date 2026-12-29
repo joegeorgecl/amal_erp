@@ -107,9 +107,9 @@ export function Reorder() {
   type Row = Item & Record<'stock' | 'reorder_level' | 'coming' | 'short', string> & { branch: string; vendor: string | null }
   const { data: d, isLoading, error } = useReport<{ rows: Row[]; complete: boolean }>('reorder', f)
   return <ReportPage title="Items to Reorder" subtitle="Products that reached their reorder level. Set the level on the product." period="none" empty="No product has reached its reorder level." filters={f} loading={isLoading} error={error} sheet={d && {
-    columns: [{ header: 'Product' }, { header: 'SKU' }, { header: 'Unit' }, ...(many ? [{ header: 'Branch' }] : []), ...numbers('In stock', 'Reorder level', 'On the way', 'Short by'), { header: 'Last vendor' }],
+    columns: [{ header: 'Product' }, { header: 'SKU' }, { header: 'Unit' }, ...(many ? [{ header: 'Branch' }] : []), ...numbers('In stock', 'Reorder level', 'On the way', 'To order'), { header: 'Last vendor' }],
     lines: d.rows.map((r): Line => ({ id: r.id, cells: [name(r), r.sku, r.unit, ...(many ? [r.branch] : []), r.stock, r.reorder_level, r.coming, r.short, r.vendor] })),
-    note: cut(d) ?? '"On the way" is on approved purchase orders or on a transfer to the branch.',
+    note: cut(d) ?? '"On the way" is on approved purchase orders or on a transfer to the branch. "To order" fills up to the maximum stock, or to the reorder level if there is no maximum.',
   }} />
 }
 

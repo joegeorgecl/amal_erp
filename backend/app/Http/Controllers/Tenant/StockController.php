@@ -59,11 +59,13 @@ class StockController extends DocumentController
             ->select('products.*', DB::raw('COALESCE(held.quantity, 0) AS stock_quantity'), DB::raw('COALESCE(held.value, 0) AS stock_value'))
             ->where(fn (Builder $q) => $this->matches($q, $this->search($request)))
             ->when($request->boolean('low'), fn ($q) => $q->whereRaw('COALESCE(held.quantity, 0) <= COALESCE(reorder_level, 0)'))
+            // The maximum is for one branch, so it says nothing about several added together.
+            ->when($request->boolean('over') && $branch, fn ($q) => $q->whereRaw('held.quantity > max_stock'))
             ->orderBy('name')->orderBy('products.id');
 
         return response()->json([
             ...$query->paginate(20)->through(fn (Product $p) => [
-                ...$p->only('id', 'sku', 'name', 'name_ar', 'cost_price', 'reorder_level', 'tracks_expiry', 'tracks_serials'), 'unit' => $p->units->first()?->unit->name,
+                ...$p->only('id', 'sku', 'name', 'name_ar', 'cost_price', 'reorder_level', 'max_stock', 'tracks_expiry', 'tracks_serials'), 'unit' => $p->units->first()?->unit->name,
                 'quantity' => (float) $p->stock_quantity, 'value' => $p->stock_value,
             ])->toArray(),
             'can_adjust' => $branch && $this->can($request->user(), 'inventory.adjust', $branch),

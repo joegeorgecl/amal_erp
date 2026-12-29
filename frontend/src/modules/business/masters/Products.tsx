@@ -8,7 +8,7 @@ import type { Category, Master, Product, ProductUnit, TaxGroup, Unit } from '../
 import { useAll, useCompany } from '../data'
 import { ProductTools } from './ProductImport'
 
-type Pack = Pick<ProductUnit, 'unit_id' | 'is_base' | 'factor' | 'selling_price' | 'wholesale_price' | 'barcode'>
+type Pack = Pick<ProductUnit, 'unit_id' | 'is_base' | 'factor' | 'selling_price' | 'wholesale_price' | 'min_price' | 'barcode'>
 const option = (r: Master) => ({ value: r.id, label: r.name })
 
 // Sizes and colours of one article share most details, which are changed on the article.
@@ -36,9 +36,9 @@ export function Products() {
     defaults={{
       type: 'stock', price_includes_tax: true, tracks_expiry: false, tracks_serials: false, category_id: active(categories)?.[0]?.id,
       tax_group_id: active(categories)?.[0]?.tax_group_id ?? active(taxes)?.[0]?.id,
-      units: [{ unit_id: units?.find((u) => u.code === 'PCS')?.id ?? 0, is_base: true, factor: 1, selling_price: '', wholesale_price: null, barcode: null }] satisfies Pack[],
+      units: [{ unit_id: units?.find((u) => u.code === 'PCS')?.id ?? 0, is_base: true, factor: 1, selling_price: '', wholesale_price: null, min_price: null, barcode: null }] satisfies Pack[],
     }}
-    toForm={(p) => ({ ...p, cost_price: p.cost_price === undefined ? undefined : Number(p.cost_price), units: p.units.map(({ unit_id, is_base, factor, selling_price, wholesale_price, barcode }) => ({ unit_id, is_base, factor, selling_price, wholesale_price, barcode })) })}
+    toForm={(p) => ({ ...p, cost_price: p.cost_price === undefined ? undefined : Number(p.cost_price), units: p.units.map(({ unit_id, is_base, factor, selling_price, wholesale_price, min_price, barcode }) => ({ unit_id, is_base, factor, selling_price, wholesale_price, min_price, barcode })) })}
     fields={[
       { name: 'name', label: 'Name', required: true, show: single },
       { name: 'name_ar', label: 'Name (Arabic)', rtl: true, show: single },
@@ -49,7 +49,8 @@ export function Products() {
       { name: 'tax_group_id', label: 'Tax group', type: 'select', required: true, half: true, show: single, options: active(taxes)?.map(option) },
       { name: 'cost_price', label: 'Cost price', type: 'number', half: true, hint: 'For one basic unit, before tax' },
       { name: 'price_includes_tax', label: 'Prices include tax', type: 'switch', show: single, hint: 'Turn off if tax is added on top of the selling price' },
-      { name: 'reorder_level', label: 'Reorder level', type: 'number', hint: 'Warn when stock falls to this quantity', show: (v) => v.type === 'stock' && single(v) },
+      { name: 'reorder_level', label: 'Reorder level', type: 'number', half: true, hint: 'Warn when stock falls to this quantity', show: (v) => v.type === 'stock' && single(v) },
+      { name: 'max_stock', label: 'Maximum stock', type: 'number', half: true, hint: 'Warn when one branch has more than this', show: (v) => v.type === 'stock' },
       { name: 'tracks_expiry', label: 'Has an expiry date', type: 'switch', show: (v) => v.type === 'stock' && !v.tracks_serials, hint: 'For food, medicine and cosmetics. You enter the date when goods arrive, and the first to expire is sold first.' },
       { name: 'tracks_serials', label: 'Has a serial number (IMEI)', type: 'switch', show: (v) => v.type === 'stock' && !v.tracks_expiry, hint: 'For phones, laptops and other devices. You scan the number of each piece in the purchase when it arrives, and again when you sell it.' },
       { name: 'warranty_months', label: 'Warranty in months', type: 'number', show: (v) => v.type === 'stock' && !!v.tracks_serials, hint: 'Counted from the day of sale. Leave empty if there is none.' },
@@ -79,16 +80,18 @@ function Packs({ value, units, onChange, errors, fixed }: { fixed: boolean; valu
               <Input required className="mt-1" type="number" min="0.000001" step="any" disabled={p.is_base} value={p.factor} onChange={(e) => update(i, { factor: e.target.value as unknown as number })} /></label>
             <button type="button" aria-label={t('Delete')} disabled={p.is_base} onClick={() => onChange(value.filter((_, j) => j !== i))} className="mb-1 rounded p-2 text-red-600 hover:bg-red-50 disabled:invisible"><Trash2 size={16} /></button>
           </div>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-2">
             <label className="text-xs text-slate-600">{t('Selling price')} *<Input required className="mt-1" type="number" min="0" step="any" value={p.selling_price} onChange={(e) => update(i, { selling_price: e.target.value })} /></label>
             <label className="text-xs text-slate-600">{t('Wholesale price')}<Input className="mt-1" type="number" min="0" step="any" value={p.wholesale_price ?? ''} onChange={(e) => update(i, { wholesale_price: e.target.value || null })} /></label>
+            <label className="text-xs text-slate-600">{t('Lowest price')}<Input className="mt-1" type="number" min="0" step="any" value={p.min_price ?? ''} onChange={(e) => update(i, { min_price: e.target.value || null })} /></label>
             {/* Scanners press Enter after the code, which must not save the form. */}
             <label className="text-xs text-slate-600">{t('Barcode')}<Input className="mt-1" dir="ltr" value={p.barcode ?? ''} onChange={(e) => update(i, { barcode: e.target.value.trim() || null })} onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()} /></label>
           </div>
         </div>
       ))}
+      <p className="text-xs text-slate-500">{t('Staff cannot sell below the lowest price, even with a discount. Only the owner can.')}</p>
       {messages.map((m) => <p key={m} role="alert" className="text-xs text-red-600">{m}</p>)}
-      <Button onClick={() => onChange([...value, { unit_id: 0, is_base: false, factor: '' as unknown as number, selling_price: '', wholesale_price: null, barcode: null }])}><Plus size={16} /> {t('Add pack')}</Button>
+      <Button onClick={() => onChange([...value, { unit_id: 0, is_base: false, factor: '' as unknown as number, selling_price: '', wholesale_price: null, min_price: null, barcode: null }])}><Plus size={16} /> {t('Add pack')}</Button>
     </fieldset>
   )
 }

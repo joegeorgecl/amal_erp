@@ -11,7 +11,7 @@ class Product extends Model
 {
     protected $fillable = [
         'company_id', 'sku', 'name', 'name_ar', 'description', 'type', 'category_id', 'brand_id', 'tax_group_id',
-        'price_includes_tax', 'cost_price', 'reorder_level', 'is_active', 'family_id', 'variant', 'tracks_expiry', 'tracks_serials', 'warranty_months',
+        'price_includes_tax', 'cost_price', 'reorder_level', 'max_stock', 'is_active', 'family_id', 'variant', 'tracks_expiry', 'tracks_serials', 'warranty_months',
     ];
 
     // Prices stay decimal strings: binary floats cannot hold money exactly.

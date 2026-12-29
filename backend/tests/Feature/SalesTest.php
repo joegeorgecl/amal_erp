@@ -465,4 +465,50 @@ class SalesTest extends TestCase
         $this->send('POST', "sales/$id/payments", ['uuid' => (string) Str::uuid(), 'method' => 'cash', 'amount' => '1', 'paid_on' => now()->toDateString()], $sales)->assertForbidden();
         $this->invoice($walkIn, [[$this->piece, '2', '1.00']], '2', $cash('2'))->assertCreated(); // the owner may change the price
     }
+
+    public function test_only_the_owner_sells_below_the_lowest_price(): void
+    {
+        $units = fn (string $min) => [
+            ['unit_id' => $this->units['Piece'], 'is_base' => true, 'factor' => 1, 'selling_price' => '10', 'wholesale_price' => '7', 'min_price' => $min, 'barcode' => null],
+        ];
+        $body = ['company_id' => $this->company, 'name' => 'Lamp', 'type' => 'stock', 'category_id' => $this->ids('categories')['General'], 'tax_group_id' => $this->ids('tax-groups')['VAT 15%'], 'price_includes_tax' => true, 'reorder_level' => '20', 'max_stock' => '40'];
+        $this->send('POST', 'products', [...$body, 'units' => $units('11')])->assertStatus(422)->assertJsonValidationErrors('units.0.min_price');
+        $this->send('POST', 'products', [...$body, 'max_stock' => '19', 'units' => $units('8')])->assertStatus(422)->assertJsonValidationErrors('max_stock');
+        $lamp = $this->send('POST', 'products', [...$body, 'units' => $units('8')])->assertCreated()->json();
+        $unit = $lamp['units'][0]['id'];
+        $this->stock('50', '1', product: $lamp['id'])->assertCreated();
+
+        // Too much of it: the maximum is for one branch
+        $over = fn (string $at) => count($this->send('GET', "stock?$at&over=1&search=Lamp")->assertOk()->json('data'));
+        $this->assertSame(1, $over("branch_id=$this->branch"));
+        $this->stock('40', null, 'count', $lamp['id'])->assertCreated();
+        $this->assertSame(0, $over("branch_id=$this->branch"));
+
+        // At the till, with a discount on the line, on the bill, and both together
+        $this->t->run(fn () => DB::table('role_permissions')->insertOrIgnore(['role_id' => Role::where('name', 'Cashier')->value('id'), 'permission' => 'sales.discount.override']));
+        $cashier = $this->staff('till', 'Cashier');
+        $shift = $this->shift($cashier);
+        $sell = fn (string $q, string $line, string $bill, string $total, int $shift, ?string $token) => $this->sell($shift, [[$unit, $q, $line]], $total, ['cash' => $total], ['discount' => $bill], $token);
+        $sell('3', '6', '0', '24', $shift, $cashier)->assertCreated();
+        $sell('3', '6.01', '0', '23.99', $shift, $cashier)->assertStatus(422)->assertJsonPath('code', 'below_minimum');
+        $sell('1', '0', '3', '7', $shift, $cashier)->assertStatus(422);
+        $sell('1', '1', '1.5', '7.5', $shift, $cashier)->assertStatus(422);
+        $sell('1', '0', '3', '7', $this->shift(), null)->assertCreated();
+
+        // A wholesale customer still gets the lower wholesale price, but no more off
+        $shop = $this->send('POST', 'customers', ['company_id' => $this->company, 'name' => 'Shop', 'type' => 'B2C', 'price_level' => 'wholesale', 'credit_limit' => '1000'])->assertCreated()->json('id');
+        $manager = $this->staff('boss', 'Branch Manager');
+        $this->invoice($shop, [[$unit, '2', '7']], '14', [], $manager)->assertCreated();
+        $this->invoice($shop, [[$unit, '2', '6.99']], '13.98', [], $manager)->assertStatus(422)->assertJsonPath('code', 'below_minimum');
+
+        // What the owner promised in a quotation may be invoiced by others, also in smaller parts
+        $quote = $this->send('POST', 'sales-documents', ['uuid' => (string) Str::uuid(), 'type' => 'order', 'branch_id' => $this->branch, 'customer_id' => $shop, 'document_date' => now()->toDateString(), 'expected_total' => '14', 'discount' => '1',
+            'lines' => [['product_unit_id' => $unit, 'quantity' => '3', 'unit_price' => '5', 'discount' => '0']]])->assertCreated()->json('id');
+        $this->invoice($shop, [[$unit, '1', '4']], '4', ['document_id' => $quote], $manager)->assertStatus(422);
+        $this->invoice($shop, [[$unit, '1', '5']], '4.67', ['document_id' => $quote, 'discount' => '0.33'], $manager)->assertCreated();
+
+        // A screen that does not know the lowest price leaves it alone
+        $this->send('PUT', "products/{$lamp['id']}", [...$body, 'units' => [collect($units('8')[0])->except('min_price')->all()]])->assertOk()->assertJsonPath('units.0.min_price', '8.000');
+        $this->send('PUT', "products/{$lamp['id']}", [...$body, 'units' => [[...$units('8')[0], 'min_price' => null]]])->assertOk()->assertJsonPath('units.0.min_price', null);
+    }
 }

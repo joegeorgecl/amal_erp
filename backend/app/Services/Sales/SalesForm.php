@@ -30,7 +30,7 @@ class SalesForm
             // Expired goods are still on the shelf, but cannot be sold.
             'stock' => $p->type === 'stock' ? (float) bcsub($held[$p->id] ?? '0', $expired[$p->id] ?? '0', 6) : null,
             'units' => $p->units->map(fn ($u) => [
-                ...$u->only('id', 'unit_id', 'factor', 'barcode', 'is_base', 'selling_price', 'wholesale_price'), 'name' => $u->unit->name, 'allows_decimals' => $u->unit->allows_decimals,
+                ...$u->only('id', 'unit_id', 'factor', 'barcode', 'is_base', 'selling_price', 'wholesale_price', 'min_price'), 'name' => $u->unit->name, 'allows_decimals' => $u->unit->allows_decimals,
             ]),
         ]);
     }

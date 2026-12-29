@@ -74,8 +74,9 @@ class SaleService
                 }
                 unset($line);
                 $bill = $this->price($units, $data, $places);
+                $this->checkMinimum($user, $units, $customer, $data['lines'], $bill, null, $places);
             } else {
-                [$units, $bill, $data] = $this->priced($branch, $customer, $data, $mayDiscount, $document);
+                [$units, $bill, $data] = $this->priced($user, $branch, $customer, $data, $mayDiscount, $document);
                 $this->checkSource($document, $delivery, $customer, $units, $data['lines']);
             }
             $delivered = $delivery?->lines->keyBy(fn ($l) => SalesForm::key($l));
@@ -228,7 +229,7 @@ class SaleService
      *
      * @return array{Collection, array, array} units, calculated amounts, and the data with a price on each line
      */
-    public function priced(Branch $branch, Customer $customer, array $data, bool $mayDiscount, ?SalesDocument $agreed = null): array
+    public function priced(User $user, Branch $branch, Customer $customer, array $data, bool $mayDiscount, ?SalesDocument $agreed = null): array
     {
         $places = PostingService::decimals($branch->company->currency);
         $units = $this->units($branch->company_id, array_column($data['lines'], 'product_unit_id'));
@@ -237,7 +238,38 @@ class SaleService
             $this->checkPromised($units, $customer, $data, $agreed, $places);
         }
 
-        return [$units, $this->price($units, $data, $places), $data];
+        $bill = $this->price($units, $data, $places);
+        $this->checkMinimum($user, $units, $customer, $data['lines'], $bill, $agreed, $places);
+
+        return [$units, $bill, $data];
+    }
+
+    /** Only the owner sells below a product's lowest price, or whoever keeps what an earlier document promised this customer. cart.ts shows the same limit. */
+    private function checkMinimum(User $user, Collection $units, Customer $customer, array $lines, array $bill, ?SalesDocument $agreed, int $places): void
+    {
+        if ($user->is_owner) {
+            return;
+        }
+        $promises = $agreed && in_array($agreed->customer_id, [null, $customer->id], true) ? $agreed->lines->keyBy(fn ($l) => SalesForm::key($l)) : collect();
+        foreach ($lines as $i => $l) {
+            $unit = $units[$l['product_unit_id']];
+            if ($unit->min_price === null) {
+                continue;
+            }
+            // The usual price is always fine, also a wholesale price that is lower than the limit.
+            $usual = $this->unitPrice($unit, $customer);
+            $lowest = bccomp($usual, $unit->min_price, 3) < 0 ? $usual : $unit->min_price;
+            $paid = $bill['lines'][$i]['gross'] - $bill['lines'][$i]['discount'];
+            if ($paid >= Money::mulDiv(bcmul($lowest, $l['quantity'], 6), bcpow('10', (string) $places), 1)) {
+                continue;
+            }
+            $promise = $promises[SalesForm::key($unit)] ?? null;
+            $promised = $promise ? Money::toMinor($promise->price_includes_tax ? $promise->total : $promise->net, $places) : 0;
+            // Sharing out a discount can round by one.
+            if (! $promise || $paid + 1 < Money::mulDiv($promised, $l['quantity'], $promise->quantity)) {
+                throw new ApiException('below_minimum', "\"{$unit->product->name}\" cannot be sold for less than ".bcadd($lowest, '0', $places).'. Only the owner can go lower.');
+            }
+        }
     }
 
     private function checkPromised(Collection $units, Customer $customer, array $data, ?SalesDocument $agreed, int $places): void

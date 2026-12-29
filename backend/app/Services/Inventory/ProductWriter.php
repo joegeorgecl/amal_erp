@@ -60,6 +60,8 @@ class ProductWriter
                 [
                     'company_id' => $companyId, 'is_base' => $unit['is_base'], 'factor' => $unit['factor'], 'selling_price' => $unit['selling_price'],
                     'wholesale_price' => $unit['wholesale_price'] ?? null, 'barcode' => $unit['barcode'] ?? null,
+                    // The import and the sizes page do not know this price, so they leave it as it is.
+                    ...(array_key_exists('min_price', $unit) ? ['min_price' => $unit['min_price']] : []),
                 ],
             );
         }
@@ -72,7 +74,7 @@ class ProductWriter
     {
         return [
             ...$record->attributesToArray(),
-            'units' => $record->units()->get()->map->only('unit_id', 'is_base', 'factor', 'selling_price', 'wholesale_price', 'barcode')->all(),
+            'units' => $record->units()->get()->map->only('unit_id', 'is_base', 'factor', 'selling_price', 'wholesale_price', 'min_price', 'barcode')->all(),
         ];
     }
 }

@@ -109,7 +109,7 @@ class PosController extends Controller
                     'tax_rate' => (string) $p->taxGroup->getRawOriginal('rate'), 'stock' => $p->type === 'stock' ? (float) bcsub($stock[$p->id] ?? '0', $expired[$p->id] ?? '0', 6) : null,
                     'units' => $p->units->map(fn ($u) => [
                         'id' => $u->id, 'name' => $u->unit->name, 'name_ar' => $u->unit->name_ar, 'factor' => $u->factor, 'decimals' => $u->unit->allows_decimals,
-                        'price' => $u->selling_price, 'wholesale_price' => $u->wholesale_price, 'barcode' => $u->barcode,
+                        'price' => $u->selling_price, 'wholesale_price' => $u->wholesale_price, 'min_price' => $u->min_price, 'barcode' => $u->barcode,
                     ]),
                 ]),
         ]);
@@ -190,7 +190,7 @@ class PosController extends Controller
         return [
             'id' => $shift->id, 'opened_at' => $shift->opened_at, 'opening_cash' => $shift->opening_cash,
             'branch' => $branch->only('id', 'name', 'name_ar'), 'company' => $branch->company->only('id', 'name', 'currency'),
-            'can' => ['discount' => $can('sales.discount.override'), 'hold' => $can('sales.hold'), 'print' => $can('receipts.print'), 'customers' => $can('customers.view')],
+            'can' => ['discount' => $can('sales.discount.override'), 'hold' => $can('sales.hold'), 'print' => $can('receipts.print'), 'customers' => $can('customers.view'), 'below_minimum' => request()->user()->is_owner],
         ];
     }
 

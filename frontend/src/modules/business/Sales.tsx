@@ -77,7 +77,7 @@ export function Shifts() {
   )
 }
 
-type StockRow = { id: number; sku: string; name: string; name_ar: string | null; unit: string; quantity: number; value: string; cost_price: string; reorder_level: string | null; tracks_expiry: boolean; tracks_serials: boolean }
+type StockRow = { id: number; sku: string; name: string; name_ar: string | null; unit: string; quantity: number; value: string; cost_price: string; reorder_level: string | null; max_stock: string | null; tracks_expiry: boolean; tracks_serials: boolean }
 export const movementNames: Record<string, string> = {
   opening: 'Opening stock', count: 'Stock count', damage: 'Damaged or lost', sale: 'Sale', return: 'Sales return', purchase: 'Purchase', purchase_return: 'Purchase return', receipt: 'Goods received',
   return_damaged: 'Returned damaged', transfer_missing: 'Missing on arrival', receipt_cancelled: 'Receipt cancelled', transfer_out: 'Sent to branch', transfer_in: 'Came from branch', transfer_cancelled: 'Transfer cancelled', delivery: 'Sent to customer', delivery_cancelled: 'Delivery cancelled', revaluation: 'Price correction',
@@ -109,7 +109,7 @@ export function Stock() {
   const { data: all } = useBranches()
   const branches = all?.filter((b) => b.company_id === company.id && b.is_active) ?? []
   const [chosen, setChosen] = useState(0)
-  const [low, setLow] = useState(false)
+  const [show, setShow] = useState('')
   const [editing, setEditing] = useState<StockRow | null>(null)
   const [history, setHistory] = useState<StockRow | null>(null)
   const open = useOpen()
@@ -119,17 +119,17 @@ export function Stock() {
   const save = async (v: Values) => { await api.post('stock/adjust', { ...v, branch_id: branch.id, product_id: editing!.id }); await client.invalidateQueries() }
   return (
     <>
-      <Records<StockRow> key={`${every ? 'all' : branch.id}-${low}`} path="stock" title="Stock" subtitle="What each branch has on its shelves" params={{ ...(every ? { company_id: company.id } : { branch_id: branch.id }), low: low ? 1 : 0 }}
+      <Records<StockRow> key={`${every ? 'all' : branch.id}-${show}`} path="stock" title="Stock" subtitle="What each branch has on its shelves" params={{ ...(every ? { company_id: company.id } : { branch_id: branch.id }), [show || 'low']: show ? 1 : 0 }}
         tools={<div className="flex items-center gap-4">
-          <Select aria-label={t('Branch')} value={every ? -1 : branch.id} onChange={(e) => setChosen(Number(e.target.value))} className="w-56!">{branches.length > 1 && <option value={-1}>{t('All branches')}</option>}{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</Select>
-          <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-brand" checked={low} onChange={(e) => setLow(e.target.checked)} /> {t('Low stock only')}</label>
+          <Select aria-label={t('Branch')} value={every ? -1 : branch.id} onChange={(e) => { setChosen(Number(e.target.value)); if (e.target.value === '-1' && show === 'over') setShow('') }} className="w-56!">{branches.length > 1 && <option value={-1}>{t('All branches')}</option>}{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</Select>
+          <Select aria-label={t('Status')} value={show} onChange={(e) => setShow(e.target.value)} className="w-52!"><option value="">{t('All products')}</option><option value="low">{t('Low stock only')}</option>{!every && <option value="over">{t('Above the maximum')}</option>}</Select>
         </div>}
         columns={[
           { header: 'SKU', cell: (r) => <span className="font-mono">{r.sku}</span> },
           { header: 'Name', cell: (r) => <><p className="font-medium">{r.name}</p>{r.name_ar && <p className="text-xs text-slate-500"><bdi>{r.name_ar}</bdi></p>}</> },
           { header: 'Quantity', cell: (r) => <span className="font-semibold">{r.quantity} <span className="font-normal text-slate-500">{r.unit}</span></span> },
           { header: 'Value at cost', cell: (r) => <span dir="ltr">{money(company.currency, r.value)}</span> },
-          { header: 'Status', cell: (r) => r.quantity <= 0 ? <Badge tone="red">{t('Out of stock')}</Badge> : r.quantity <= Number(r.reorder_level ?? 0) ? <Badge tone="amber">{t('Low')}</Badge> : <Badge tone="green">{t('In stock')}</Badge> },
+          { header: 'Status', cell: (r) => r.quantity <= 0 ? <Badge tone="red">{t('Out of stock')}</Badge> : r.quantity <= Number(r.reorder_level ?? 0) ? <Badge tone="amber">{t('Low')}</Badge> : !every && r.max_stock !== null && r.quantity > Number(r.max_stock) ? <Badge tone="violet">{t('Above the maximum')}</Badge> : <Badge tone="green">{t('In stock')}</Badge> },
           ...(every ? [] : [{ header: '', cell: (r: StockRow) => <div className="flex justify-end"><Button variant="ghost" onClick={() => setHistory(r)}>{t('History')}</Button>{me.permissions.includes('inventory.adjust') && <Button variant="ghost" onClick={() => (r.tracks_serials ? open('/adjustments/new') : setEditing(r))}>{t('Set quantity')}</Button>}</div> }]),
         ]} />
       {history && <History product={history} branch={branch} onClose={() => setHistory(null)} />}
