@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Inbox, ScanBarcode, ArrowLeftRight, BadgePercent, CalendarClock, BellRing, CalendarDays, Coins, Gauge, History, ShoppingCart, TriangleAlert, Banknote, BarChart3, CircleDollarSign, HandCoins, Landmark, NotebookPen, Percent, PieChart, Receipt as ReceiptIcon, TrendingUp, UserRoundMinus, UserRoundPlus, Wallet, BookOpen, Box, Building, Calculator, ClipboardList, Clock, Barcode, Contact, Database, FileMinus, FileQuestion, Hash, LayoutDashboard, MonitorSmartphone, Package, PackageCheck, PackageX, FileText, ReceiptText, Ruler, Scale, ScrollText, Settings, ShieldCheck, ShoppingBag, SlidersHorizontal, Store, Tag, Tags, Truck, Undo2, Users, Shirt, LockKeyhole, TicketPercent, ShoppingBasket } from 'lucide-react'
+import { WifiOff, Inbox, ScanBarcode, ArrowLeftRight, BadgePercent, CalendarClock, BellRing, CalendarDays, Coins, Gauge, History, ShoppingCart, TriangleAlert, Banknote, BarChart3, CircleDollarSign, HandCoins, Landmark, NotebookPen, Percent, PieChart, Receipt as ReceiptIcon, TrendingUp, UserRoundMinus, UserRoundPlus, Wallet, BookOpen, Box, Building, Calculator, ClipboardList, Clock, Barcode, Contact, Database, FileMinus, FileQuestion, Hash, LayoutDashboard, MonitorSmartphone, Package, PackageCheck, PackageX, FileText, ReceiptText, Ruler, Scale, ScrollText, Settings, ShieldCheck, ShoppingBag, SlidersHorizontal, Store, Tag, Tags, Truck, Undo2, Users, Shirt, LockKeyhole, TicketPercent, ShoppingBasket } from 'lucide-react'
 import { useState, type ReactElement } from 'react'
 import { Navigate, Route, Routes } from 'react-router'
 import { Shell, type NavItem } from '../../components/Shell'
@@ -7,6 +7,7 @@ import { Button, ErrorNote, PageHeader, Select } from '../../components/ui'
 import { api, readError, session } from '../../lib/api'
 import { money } from '../../lib/countries'
 import { useI18n } from '../../lib/i18n'
+import { kept } from '../../lib/offline'
 import type { Company, Me, Paginated } from '../../lib/types'
 import { Accounts } from './Accounts'
 import { MonthClosing } from './MonthClosing'
@@ -42,7 +43,9 @@ import { BalanceConfirmation, ExpenseReport, MasterLists, NotInvoiced, OfferResu
 import { BillProfit, CashBook, DamageReport, DayBook, FastSlow, PurchaseReport, Reorder, StockMovement } from './TradeReports'
 import { ReturnPage, SalePage, SalesList } from './SalesInvoices'
 import { NewVoucher, VoucherPage, Vouchers } from './Vouchers'
+import { useSendBills } from '../pos/OfflineStatus'
 import { PosApp } from '../pos/PosApp'
+import { OfflineBills, OfflineBillsWaiting } from './OfflineBills'
 
 function Count({ label, path }: { label: string; path: string }) {
   const { company } = useCompany()
@@ -74,6 +77,7 @@ function Dashboard() {
   return (
     <>
       <PageHeader title="Dashboard" subtitle={`${t('Welcome')}, ${me.name}`} />
+      {can('sales.view') && <OfflineBillsWaiting />}
       {can('inventory.transfer') && <RequestsWaiting />}
       {(can('purchases.approve') || can('purchases.manage')) && <PurchaseRequestsWaiting />}
       {can('inventory.view') && <ExpiryWarning />}
@@ -95,7 +99,8 @@ function Blocked({ message }: { message: string }) {
 }
 
 export function BusinessApp() {
-  const { data: me, error } = useQuery({ queryKey: ['me'], queryFn: async () => (await api.get<Me>('user')).data })
+  useSendBills()
+  const { data: me, error } = useQuery({ queryKey: ['me'], queryFn: () => kept('me', async () => (await api.get<Me>('user', { timeout: 15_000 })).data) })
   const { data: companies, error: companyError } = useCompanies()
   const failed = error ?? companyError
   if (failed) return <Blocked message={readError(failed).message} />
@@ -135,6 +140,7 @@ function Workspace({ name, companies }: { name: string; companies: Company[] }) 
       { to: '/sales-returns', label: 'Sales Returns', icon: Undo2, show: can('sales.view') || (can('sales.view_own') && can('sales.return')), element: <SalesReturns kind="return" key="return" />, create: can('sales.return') && <StartFrom kind="saleReturn" key="saleReturn" />, detail: <ReturnPage /> },
       { to: '/credit-notes', label: 'Credit Notes', icon: FileMinus, show: can('sales.view') || (can('sales.view_own') && can('sales.return') && can('sales.discount.override')), element: <SalesReturns kind="note" key="note" />, create: can('sales.return') && can('sales.discount.override') && <StartFrom kind="creditNote" key="creditNote" />, detail: <ReturnPage /> },
       { to: '/customer-payments', label: 'Customer Payments', icon: HandCoins, show: can('sales.receive_payment') || can('accounting.view'), element: <Vouchers kind="customer" key="customer" />, create: can('sales.receive_payment') && <NewVoucher kind="customer" key="customer" />, detail: <VoucherPage /> },
+      { to: '/offline-bills', label: 'Offline Bills', icon: WifiOff, show: can('sales.view'), element: <OfflineBills /> },
       { to: '/shifts', label: 'Shifts', icon: Clock, show: can('sales.view'), element: <Shifts /> },
     ] },
     { label: 'Purchases', icon: ShoppingBag, pages: [

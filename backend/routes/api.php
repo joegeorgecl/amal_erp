@@ -13,6 +13,7 @@ use App\Http\Controllers\Tenant\EmployeeController;
 use App\Http\Controllers\Tenant\ExpenseController;
 use App\Http\Controllers\Tenant\JournalController;
 use App\Http\Controllers\Tenant\Masters;
+use App\Http\Controllers\Tenant\OfflineBillController;
 use App\Http\Controllers\Tenant\PeriodController;
 use App\Http\Controllers\Tenant\PosController;
 use App\Http\Controllers\Tenant\PurchaseController;
@@ -118,6 +119,11 @@ Route::middleware(ResolveTenant::class)->group(function () {
             Route::get('pos/held-bills', [PosController::class, 'held']);
             Route::post('pos/held-bills', [PosController::class, 'hold']);
             Route::post('pos/held-bills/{id}/resume', [PosController::class, 'resume'])->whereNumber('id');
+            Route::get('offline-bills', [OfflineBillController::class, 'index']);
+            Route::post('offline-bills', [OfflineBillController::class, 'store']);
+            Route::get('offline-bills/{id}', [OfflineBillController::class, 'show'])->whereNumber('id');
+            Route::post('offline-bills/{id}/retry', [OfflineBillController::class, 'retry'])->whereNumber('id');
+            Route::post('offline-bills/{id}/discard', [OfflineBillController::class, 'discard'])->whereNumber('id');
             Route::get('shifts', [PosController::class, 'shifts']);
             Route::post('shifts/{id}/close', [PosController::class, 'closeShift'])->whereNumber('id');
 

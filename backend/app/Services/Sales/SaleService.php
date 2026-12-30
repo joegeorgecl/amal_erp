@@ -33,14 +33,14 @@ class SaleService
 
     public function __construct(private StockService $stock, private PostingService $posting, private VoucherService $vouchers) {}
 
-    /** A sale at the till, inside the cashier's shift. */
-    public function sell(User $user, int $shiftId, array $data): Sale
+    /** A sale at the till, inside the cashier's shift. A bill made without internet can arrive after the shift was closed. */
+    public function sell(User $user, int $shiftId, array $data, ?OfflineSale $offline = null): Sale
     {
-        return $this->record($user, $data, function () use ($user, $shiftId) {
-            $shift = $this->openShift($user, $shiftId);
+        return $this->record($user, $data, function () use ($user, $shiftId, $offline) {
+            $shift = $offline ? Shift::where(['id' => $shiftId, 'user_id' => $user->id])->lockForUpdate()->firstOrFail() : $this->openShift($user, $shiftId);
 
             return [$shift->branch, $shift];
-        });
+        }, offline: $offline);
     }
 
     /** An invoice written in the office: prices can be changed, and whatever is not paid now is owed by the customer. */
@@ -54,11 +54,11 @@ class SaleService
     }
 
     /** @param  callable(): array{Branch, ?Shift}  $place */
-    private function record(User $user, array $data, callable $place, bool $mayDiscount = true): Sale
+    private function record(User $user, array $data, callable $place, bool $mayDiscount = true, ?OfflineSale $offline = null): Sale
     {
-        return DB::transaction(function () use ($user, $data, $place, $mayDiscount) {
+        return DB::transaction(function () use ($user, $data, $place, $mayDiscount, $offline) {
             $this->lockUuid($data['uuid']);
-            // A screen that lost the reply sends the sale again. It gets the recorded one, even if the shift is closed by now.
+            // A screen that lost the reply sends the sale again, perhaps as an offline bill. It gets the recorded one, even if the shift is closed by now.
             if ($existing = Sale::where(['user_id' => $user->id, 'client_uuid' => $data['uuid']])->first()) {
                 return $existing;
             }
@@ -71,11 +71,16 @@ class SaleService
             if ($shift) {
                 $units = $this->units($branch, array_column($data['lines'], 'product_unit_id'));
                 foreach ($data['lines'] as &$line) {
-                    $line['price'] = $this->unitPrice($units[$line['product_unit_id']], $customer);
+                    $usual = $this->unitPrice($units[$line['product_unit_id']], $customer);
+                    // Without internet the till used the last prices it knew, and the customer has paid them.
+                    if ($offline && bccomp($line['price'], $usual, 3) !== 0) {
+                        $offline->remarks[] = "\"{$units[$line['product_unit_id']]->product->name}\" was sold for ".SalesForm::plain($line['price']).'. The price is now '.SalesForm::plain($usual).'.';
+                    }
+                    $line['price'] = $offline ? $line['price'] : $usual;
                 }
                 unset($line);
                 $bill = $this->price($company, $units, $data, $places);
-                $this->checkMinimum($user, $units, $customer, $data['lines'], $bill, null, $places);
+                $this->checkMinimum($offline->approver ?? $user, $units, $customer, $data['lines'], $bill, null, $places);
             } else {
                 [$units, $bill, $data] = $this->priced($user, $branch, $customer, $data, $mayDiscount, $document);
                 $this->checkSource($document, $delivery, $customer, $units, $data['lines']);
@@ -95,9 +100,9 @@ class SaleService
             }
             $sale = Sale::create([
                 'company_id' => $company->id, 'branch_id' => $branch->id, 'shift_id' => $shift?->id, 'client_uuid' => $data['uuid'],
-                'number' => Sequence::number($branch, 'INV'), 'customer_id' => $customer->id, 'user_id' => $user->id,
+                'number' => $this->number($branch, $offline), 'customer_id' => $customer->id, 'user_id' => $user->id,
                 'discount' => $money($bill['discount']), 'net' => $money($bill['net']), 'tax' => $money($bill['tax']), 'rounding' => $money($bill['rounding']), 'total' => $money($bill['total']),
-                'tendered' => $money($tendered), 'change' => $money($change), 'sold_at' => now(),
+                'tendered' => $money($tendered), 'change' => $money($change), 'sold_at' => $offline->soldAt ?? now(),
                 'due_date' => isset($payments['credit']) ? ($data['due_date'] ?? Company::dueAfter($company->today(), $customer->credit_days)) : null,
                 'terms' => $data['terms'] ?? null, 'salesperson_id' => $this->seller($company->id, $data['salesperson_id'] ?? null), 'reference' => $data['reference'] ?? null, 'note' => $data['note'] ?? null,
                 'sales_document_id' => $document?->type === 'draft' ? null : $document?->id, 'delivery_id' => $delivery?->id,
@@ -140,7 +145,10 @@ class SaleService
                 ['account' => 'cost_of_goods_sold', 'debit' => $money($cost)],
                 ['account' => $delivery ? 'goods_delivered' : 'inventory', 'credit' => $money($cost)],
             );
-            $this->postEntries($branch, "Sale $sale->number", 'sale', $sale->id, $entries);
+            $this->postEntries($branch, "Sale $sale->number", 'sale', $sale->id, $entries, $offline?->soldAt->setTimezone($company->timezone())->toDateString());
+            if ($shift?->closed_at) {
+                $this->addToClosedShift($shift, $sale, $payments['cash'] ?? 0, $places);
+            }
             if ($document?->type === 'draft') {
                 $document->delete();
             } elseif (in_array($document?->type, SalesDocument::OFFERS, true)) {
@@ -495,6 +503,20 @@ class SaleService
 
             return $shift;
         });
+    }
+
+    /** The cash of this bill was already counted when the shift was closed, and booked as too much in the drawer. */
+    private function addToClosedShift(Shift $shift, Sale $sale, int $cash, int $places): void
+    {
+        $amount = Money::fromMinor($cash, $places);
+        $shift->update(['expected_cash' => bcadd($shift->expected_cash, $amount, 3)]);
+        $this->postEntries($shift->branch, "Cash of late bill $sale->number, shift $shift->id", 'late_bill', $sale->id, [['account' => 'cash_difference', 'debit' => $amount], ['account' => 'cash', 'credit' => $amount]]);
+    }
+
+    /** A bill keeps the number that is printed on the customer's receipt. */
+    private function number(Branch $branch, ?OfflineSale $offline): string
+    {
+        return $offline && ! Sale::where(['company_id' => $branch->company_id, 'number' => $offline->number])->exists() ? $offline->number : Sequence::number($branch, 'INV');
     }
 
     private function openShift(User $user, int $shiftId): Shift

@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { createContext, useContext } from 'react'
 import { api } from '../../lib/api'
+import { kept } from '../../lib/offline'
 import type { Branch, Company, Me, Paginated, Role } from '../../lib/types'
 
 export const MeContext = createContext<Me>(null!)
@@ -16,8 +17,8 @@ export const useCompany = () => {
   return { company, canHere: (p: string) => company.permissions.includes(p) }
 }
 
-const list = <T,>(path: string) => () => api.get<{ data: T[] }>(path).then((r) => r.data.data)
-export const useCompanies = () => useQuery({ queryKey: ['companies'], queryFn: list<Company>('companies') })
+const list = <T,>(path: string) => () => api.get<{ data: T[] }>(path, { timeout: 15_000 }).then((r) => r.data.data)
+export const useCompanies = () => useQuery({ queryKey: ['companies'], queryFn: () => kept('companies', list<Company>('companies')) })
 export const useBranches = () => useQuery({ queryKey: ['branches'], queryFn: list<Branch>('branches') })
 export const useRoles = () => useQuery({ queryKey: ['roles'], queryFn: list<Role>('roles') })
 

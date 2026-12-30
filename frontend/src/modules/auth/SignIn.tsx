@@ -1,9 +1,10 @@
 import { useMutation } from '@tanstack/react-query'
 import { Store } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Button, ErrorNote, Field, Input } from '../../components/ui'
 import { api, cleanShopId, home, isPlatform, readError, session, shopHeader } from '../../lib/api'
 import { useI18n } from '../../lib/i18n'
+import { loadBills, useOffline } from '../../lib/offline'
 
 function Card({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
   const { toggle, lang, t } = useI18n()
@@ -31,6 +32,8 @@ function Card({ title, subtitle, children }: { title: string; subtitle: string; 
 
 export function SignIn({ name }: { name: string }) {
   const { t } = useI18n()
+  const { bills } = useOffline()
+  useEffect(() => { if (!isPlatform) void loadBills().catch(() => undefined) }, [])
   const [shop, setShop] = useState(session.shop ?? '')
   const [login, setLogin] = useState('')
   const [password, setPassword] = useState('')
@@ -45,6 +48,7 @@ export function SignIn({ name }: { name: string }) {
   return (
     <Card title="Sign in" subtitle={name}>
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); signIn.mutate() }}>
+        {bills.length > 0 && <p role="status" className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">{t('Bills saved on this computer that are not sent yet')}: {bills.length}. {t('Sign in to send them.')}</p>}
         <ErrorNote message={signIn.error ? readError(signIn.error).message : undefined} />
         {!isPlatform && <Field label="Shop ID" hint="The number you got from us, for example 1001.">{(id) => <Input id={id} dir="ltr" inputMode="numeric" required autoFocus={!shop} autoComplete="organization" value={shop} onChange={(e) => setShop(cleanShopId(e.target.value))} />}</Field>}
         <Field label={isPlatform ? 'Email' : 'Username or email'}>{(id) => <Input id={id} dir="ltr" required autoFocus={isPlatform || !!shop} autoComplete="username" value={login} onChange={(e) => setLogin(e.target.value)} />}</Field>

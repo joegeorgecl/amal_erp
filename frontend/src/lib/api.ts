@@ -15,6 +15,8 @@ export const session = {
   /** The Shop ID used last on this computer. It stays after signing out, so staff do not type it every day. */
   shop,
   active: !!token && (isPlatform || !!shop),
+  /** The number of this sign-in, not the secret part. */
+  id: token?.split('|')[0] ?? '',
   /** Takes effect when the page is opened again, which every caller does next. */
   start: (newToken: string) => localStorage.setItem(TOKEN, newToken),
   rememberShop: (id: string) => localStorage.setItem(SHOP, id),

@@ -265,6 +265,91 @@ class SalesTest extends TestCase
         $this->send('POST', 'stock/adjust', ['branch_id' => $this->branch, 'product_id' => $this->product, 'quantity' => 1, 'type' => 'count'], $manager)->assertForbidden();
     }
 
+    /** As a till sends it, `$ago` minutes after the sale. */
+    private function offline(int $shift, string $n, array $lines, string $total, array $payments, array $more = [], ?string $token = null, int $ago = 10): TestResponse
+    {
+        return $this->send('POST', 'offline-bills', [
+            'uuid' => (string) Str::uuid(), 'shift_id' => $shift, 'number' => "MAIN-OFF-$shift-K7$n", 'sold_at' => 5_000_000, 'sent_at' => 5_000_000 + $ago * 60_000, 'expected_total' => $total,
+            'payments' => array_map(fn ($m, $a) => ['method' => $m, 'amount' => $a], array_keys($payments), $payments),
+            'lines' => array_map(fn ($l) => ['product_unit_id' => $l[0], 'quantity' => $l[1], 'price' => $l[2], 'discount' => $l[3] ?? '0'], $lines), ...$more,
+        ], $token);
+    }
+
+    public function test_bills_made_without_internet_are_recorded_once_and_never_lost(): void
+    {
+        $this->stock('100');
+        $cashier = $this->staff('cash', 'Cashier');
+        $shift = $this->shift($cashier);
+        $this->travel(2)->hours();
+
+        // The printed number and the time of the sale are kept. Sending it again changes nothing.
+        $uuid = (string) Str::uuid();
+        $first = $this->offline($shift, '001', [[$this->carton, '1', '23.00']], '23.00', ['cash' => '50'], ['uuid' => $uuid], $cashier)->assertCreated()->assertJsonPath('status', 'done')->json('sale_id');
+        $this->offline($shift, '001', [[$this->carton, '1', '23.00']], '23.00', ['cash' => '50'], ['uuid' => $uuid], $cashier)->assertCreated()->assertJsonPath('sale_id', $first);
+        $sale = $this->send('GET', "sales/$first")->assertJsonPath('number', "MAIN-OFF-$shift-K7001")->assertJsonPath('change', '27.000')->assertJsonPath('offline_number', null)->json();
+        $this->assertEqualsWithDelta(600, Carbon::parse($sale['sold_at'])->diffInSeconds(now()), 5);
+        $this->assertBalances(['Cash on Hand' => 23]);
+
+        // The server recorded a sale, but the till lost the answer and printed its own number
+        $uuid = (string) Str::uuid();
+        $known = $this->sell($shift, [[$this->piece, '1']], '1.15', ['cash' => '1.15'], ['uuid' => $uuid], $cashier)->assertCreated()->json('id');
+        $this->offline($shift, '002', [[$this->piece, '1', '1.15']], '1.15', ['cash' => '1.15'], ['uuid' => $uuid], $cashier)->assertJsonPath('sale_id', $known);
+        $this->send('GET', "sales/$known")->assertJsonPath('offline_number', "MAIN-OFF-$shift-K7002");
+        $this->send('GET', "sales?company_id=$this->company&search=K7002")->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $known);
+
+        // An old price was paid already, so it counts, and the manager can see it
+        $this->offline($shift, '003', [[$this->piece, '2', '1.00']], '2.00', ['card' => '2'], [], $cashier)->assertJsonPath('status', 'done');
+        $this->send('GET', "offline-bills?company_id=$this->company&search=K7003")->assertJsonPath('data.0.remark', '"Water" was sold for 1. The price is now 1.15.');
+
+        // Nothing on credit, no numbers of other shifts, and nobody without the right to sell
+        $this->offline($shift, '004', [[$this->piece, '1', '1.15']], '1.15', ['credit' => '1.15'], [], $cashier)->assertStatus(422);
+        $this->offline($shift, '004', [[$this->piece, '1', '1.15']], '1.15', ['cash' => '2'], ['number' => 'MAIN-INV-000001'], $cashier)->assertJsonPath('code', 'invalid_number');
+        $this->offline($shift, '004', [[$this->piece, '1', '1.15']], '1.15', ['cash' => '2'], [], $this->staff('books', 'Accountant'))->assertForbidden();
+        // The next cashier may send what the first one sold. It stays a sale of the first one.
+        $second = $this->staff('cash2', 'Cashier');
+        $sent = $this->offline($shift, '004', [[$this->piece, '1', '1.15']], '1.15', ['cash' => '2'], [], $second)->assertJsonPath('status', 'done')->json('sale_id');
+        $this->send('GET', "sales/$sent")->assertJsonPath('cashier', 'cash');
+        $this->assertEquals(100 - 24 - 1 - 2 - 1, $this->quantity());
+        $this->send('GET', 'pos/catalog', [], $cashier)->assertOk()->assertJsonPath('cashier', 'cash')->assertJsonPath('walk_in.is_walk_in', true)->assertJsonStructure(['company' => ['vat_number'], 'branch' => ['receipt_width']]);
+    }
+
+    public function test_offline_bills_that_cannot_be_recorded_wait_for_a_manager(): void
+    {
+        $this->stock('5');
+        [$cashier, $manager] = [$this->staff('cash', 'Cashier'), $this->staff('boss', 'Branch Manager')];
+        $shift = $this->shift($cashier, '50');
+        $this->t->run(fn () => DB::table('shifts')->update(['opened_at' => now()->subDay()]));
+
+        $bill = $this->offline($shift, '001', [[$this->piece, '8', '1.15']], '9.20', ['cash' => '10'], [], $cashier, 60 * 20)->assertCreated()->assertJsonPath('status', 'waiting')->assertJsonPath('sale_id', null)->json('id');
+        $discounted = $this->offline($shift, '002', [[$this->piece, '1', '1.15', '0.15']], '1.00', ['cash' => '1'], [], $cashier)->assertJsonPath('status', 'waiting')->json('id');
+        $this->send('GET', "offline-bills?company_id=$this->company", [], $cashier)->assertForbidden();
+        $this->send('GET', "offline-bills?company_id=$this->company&status=waiting", [], $manager)->assertJsonCount(2, 'data');
+        $this->send('GET', "offline-bills/$bill", [], $manager)->assertJsonPath('lines.0.name', 'Water')->assertJsonPath('can', ['retry' => true, 'discard' => true])->assertJsonPath('problem', 'Not enough stock of "Water". Available: 5.');
+
+        // The cashier counted all the cash, so without these bills there is too much in the drawer
+        $this->send('POST', "shifts/$shift/close", ['counted_cash' => '60.20'], $cashier)->assertOk()->assertJsonPath('expected_cash', '50.000');
+        $this->assertBalances(['Cash on Hand' => 10.2, 'Cash Over or Short' => -10.2]);
+        $this->send('POST', "offline-bills/$bill/retry", [], $manager)->assertOk()->assertJsonPath('status', 'waiting');
+        $this->stock('20', null, 'count');
+        $sale = $this->send('POST', "offline-bills/$bill/retry", [], $manager)->assertOk()->assertJsonPath('status', 'done')->json('sale_id');
+        $this->send('POST', "offline-bills/$discounted/retry", [], $manager)->assertJsonPath('status', 'done'); // the manager may give discounts
+        $this->send('POST', "offline-bills/$bill/retry", [], $manager)->assertStatus(422);
+        $this->assertBalances(['Cash on Hand' => 10.2, 'Cash Over or Short' => 0]);
+        $this->send('GET', "shifts?company_id=$this->company", [], $manager)->assertJsonPath('data.0.expected_cash', '60.200');
+
+        // The books show it on the day it was sold
+        $sold = Carbon::parse($this->send('GET', "sales/$sale")->json('sold_at'))->setTimezone('Asia/Riyadh')->toDateString();
+        $this->t->run(fn () => $this->assertSame($sold, JournalEntry::where(['source_type' => 'sale', 'source_id' => (string) $sale])->first()->entry_date->toDateString()));
+
+        // A bill can be given up, with a reason, but not by the one who made it
+        $shift = $this->shift($manager);
+        $own = $this->offline($shift, '001', [[$this->piece, '500', '1.15']], '575', ['cash' => '575'], [], $manager)->json('id');
+        $this->send('POST', "offline-bills/$own/discard", ['reason' => 'Test'], $manager)->assertForbidden();
+        $this->send('POST', "offline-bills/$own/discard", [])->assertStatus(422);
+        $this->send('POST', "offline-bills/$own/discard", ['reason' => 'Test'])->assertOk()->assertJsonPath('status', 'discarded');
+        $this->send('POST', "offline-bills/$own/retry", [], $manager)->assertStatus(422);
+    }
+
     public function test_held_bills_and_the_catalog(): void
     {
         $this->stock('7');

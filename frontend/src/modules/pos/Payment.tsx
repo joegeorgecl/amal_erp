@@ -6,6 +6,7 @@ import { Button, ErrorNote, Input, Select, Sheet } from '../../components/ui'
 import { api, readError } from '../../lib/api'
 import { amount, decimalsOf, plain } from '../../lib/countries'
 import { useI18n } from '../../lib/i18n'
+import { isOffline, unreachable, useOffline } from '../../lib/offline'
 import { scale, unscale } from './cart'
 import type { SalePayload } from './Till'
 import { methodNames, type Method, type PosCustomer, type SaleDetail } from './types'
@@ -19,16 +20,19 @@ type Props = {
   pending: SalePayload | null
   onPending: (p: SalePayload | null) => void
   onDone: (s: SaleDetail) => void
+  /** Saves the sale on this computer when the server cannot be reached. Null when this sale needs the server. */
+  saveHere: ((p: SalePayload) => Promise<SaleDetail>) | null
   onStale: (message: string) => void
   onClose: () => void
 }
 
 /** Opens at the side, over the bill. */
-export function Payment({ currency, total, customer, build, pending, onPending, onDone, onStale, onClose }: Props) {
+export function Payment({ currency, total, customer, build, pending, onPending, onDone, saveHere, onStale, onClose }: Props) {
   const { t } = useI18n()
   const places = decimalsOf(currency)
+  const { offline } = useOffline()
   const [rows, setRows] = useState<Row[]>([{ method: 'cash', amount: plain(unscale(total, places)) }])
-  const methods = (Object.keys(methodNames) as Method[]).filter((m) => m !== 'credit' || customer?.credit_limit != null)
+  const methods = (Object.keys(methodNames) as Method[]).filter((m) => m !== 'credit' || (customer?.credit_limit != null && !offline))
   const sum = (only?: Method) => rows.filter((r) => !only || r.method === only).reduce((s, r) => s + scale(r.amount, places), 0n)
   const left = total - sum()
   const nonCash = sum() - sum('cash')
@@ -36,9 +40,20 @@ export function Payment({ currency, total, customer, build, pending, onPending, 
   const set = (i: number, patch: Partial<Row>) => setRows((r) => r.map((x, j) => (j === i ? { ...x, ...patch } : x)))
 
   const send = useMutation({
-    mutationFn: async (payload: SalePayload) => (await api.post<SaleDetail>('sales', payload)).data,
+    mutationFn: async (payload: SalePayload) => {
+      const here = payload.payments.some((p) => p.method === 'credit') ? null : saveHere
+      if (here && isOffline()) return here(payload)
+      try {
+        return (await api.post<SaleDetail>('sales', payload, { timeout: 15_000 })).data
+      } catch (e) {
+        // The server may have recorded it all the same. It is saved with the same uuid, so it can never count twice.
+        if (here && unreachable(e)) return here(payload)
+        throw e
+      }
+    },
     onSuccess: onDone,
     onError: (e, payload) => {
+      if (!(e instanceof AxiosError)) return // it could not be saved here either
       const status = e instanceof AxiosError ? e.response?.status : undefined
       // No clear answer: the sale may have been recorded. Keep the very same sale, so trying again can never charge twice.
       if (!status || status >= 500 || status === 429) return onPending(payload)
@@ -64,6 +79,7 @@ export function Payment({ currency, total, customer, build, pending, onPending, 
     </>}>
       <form id="payment" onSubmit={submit} className="space-y-5">
         <div className="rounded-lg bg-brand-soft p-4 text-center"><p className="text-sm text-slate-600">{t('Total')}</p><p dir="ltr" className="text-4xl font-bold">{currency} {money(total)}</p></div>
+        {offline && saveHere && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">{t('No internet. This bill is saved on this computer and sent later.')}</p>}
         <ErrorNote message={send.error ? readError(send.error).message : undefined} />
         {rows.length === 1 && (
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">

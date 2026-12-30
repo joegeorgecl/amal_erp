@@ -4,6 +4,7 @@ import { Button, ErrorNote, Field, Input, Select } from '../../components/ui'
 import { api, readError } from '../../lib/api'
 import { amount } from '../../lib/countries'
 import { useI18n } from '../../lib/i18n'
+import { kept } from '../../lib/offline'
 import { MenuLink } from './MenuLink'
 import { Till } from './Till'
 import type { ClosedShift, Shift } from './types'
@@ -14,7 +15,7 @@ type BranchOption = { id: number; name: string; company: string; currency: strin
 export function PosApp({ home }: { home: string }) {
   const client = useQueryClient()
   const [closed, setClosed] = useState<(ClosedShift & { currency: string }) | null>(null)
-  const { data, error } = useQuery({ queryKey: ['pos', 'shift'], staleTime: Infinity, queryFn: async () => (await api.get<{ shift: Shift | null; branches: BranchOption[] }>('pos/shift')).data })
+  const { data, error } = useQuery({ queryKey: ['pos', 'shift'], staleTime: Infinity, queryFn: () => kept('shift', async () => (await api.get<{ shift: Shift | null; branches: BranchOption[] }>('pos/shift', { timeout: 15_000 })).data) })
   const reload = () => client.invalidateQueries({ queryKey: ['pos', 'shift'] })
   if (error) return <div className="p-8"><ErrorNote message={readError(error).message} /></div>
   if (!data) return null

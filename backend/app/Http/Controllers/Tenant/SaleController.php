@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Tenant;
 
 use App\Http\Controllers\Controller;
 use App\Models\Tenant\Company;
+use App\Models\Tenant\OfflineBill;
 use App\Models\Tenant\Sale;
 use App\Models\Tenant\SaleReturn;
 use App\Models\Tenant\Shift;
@@ -20,6 +21,13 @@ use Illuminate\Support\Facades\DB;
 class SaleController extends Controller
 {
     public function __construct(private AccessControl $access, private SaleService $sales) {}
+
+    /** What a receipt shows. A till without internet prints receipts too, so it gets the same. */
+    public const RECEIPT = [
+        'company' => ['name', 'name_ar', 'vat_number', 'registration_number', 'currency', 'country_code', 'round_to', 'round_mode'],
+        'branch' => ['name', 'name_ar', 'address', 'city', 'phone', 'receipt_header', 'receipt_footer', 'receipt_width'],
+        'customer' => ['name', 'name_ar', 'vat_number', 'type', 'is_walk_in', 'mobile', 'building_number', 'street', 'district', 'city', 'postal_code'],
+    ];
 
     /** What the customer still owes on a sale. */
     private const DUE = "COALESCE((SELECT sum(amount) FROM sale_payments p WHERE p.sale_id = sales.id AND p.method = 'credit'), 0)";
@@ -71,7 +79,7 @@ class SaleController extends Controller
                 };
                 $q->where('sales.sold_at', '>=', $from->utc());
             })
-            ->when($search !== '', fn ($q) => $q->where(fn ($q) => $q->whereLike('number', "%$search%")->orWhereLike('reference', "%$search%")->orWhereHas('customer', fn ($c) => $c->whereLike('name', "%$search%")->orWhereLike('mobile', "%$search%"))));
+            ->when($search !== '', fn ($q) => $q->where(fn ($q) => $q->whereLike('number', "%$search%")->orWhereIn('id', OfflineBill::whereNotNull('sale_id')->whereLike('number', "%$search%")->select('sale_id'))->orWhereLike('reference', "%$search%")->orWhereHas('customer', fn ($c) => $c->whereLike('name', "%$search%")->orWhereLike('mobile', "%$search%"))));
     }
 
     public function summary(Request $request): JsonResponse
@@ -219,11 +227,13 @@ class SaleController extends Controller
         $due = bcadd((string) $sale->payments()->where('method', 'credit')->sum('amount'), '0', 3);
 
         return [
-            ...$sale->only('id', 'number', 'sold_at', 'discount', 'net', 'tax', 'rounding', 'total', 'tendered', 'change', 'due_date', 'reference', 'note', 'terms'), 'is_invoice' => $sale->shift_id === null, 'document_number' => $sale->document?->number, 'delivery_number' => $sale->delivery?->number, 'due' => $due,
-            'company' => $sale->branch->company->only('name', 'name_ar', 'vat_number', 'registration_number', 'currency', 'country_code', 'round_to', 'round_mode', ...($sale->shift_id === null ? Company::BANK : [])),
-            'branch' => $sale->branch->only('name', 'name_ar', 'address', 'city', 'phone', 'receipt_header', 'receipt_footer', 'receipt_width'),
+            ...$sale->only('id', 'number', 'sold_at', 'discount', 'net', 'tax', 'rounding', 'total', 'tendered', 'change', 'due_date', 'reference', 'note', 'terms'), 'is_invoice' => $sale->shift_id === null,
+            // The number on the customer's receipt, when it is another one than ours.
+            'offline_number' => $sale->shift_id === null ? null : OfflineBill::where('sale_id', $sale->id)->where('number', '!=', $sale->number)->value('number'), 'document_number' => $sale->document?->number, 'delivery_number' => $sale->delivery?->number, 'due' => $due,
+            'company' => $sale->branch->company->only(...self::RECEIPT['company'], ...($sale->shift_id === null ? Company::BANK : [])),
+            'branch' => $sale->branch->only(self::RECEIPT['branch']),
             'cashier' => $sale->user->name, 'salesperson' => ($sale->salesperson ?? $sale->user)->name,
-            'customer' => $sale->customer->only('name', 'name_ar', 'vat_number', 'type', 'is_walk_in', 'mobile', 'building_number', 'street', 'district', 'city', 'postal_code'),
+            'customer' => $sale->customer->only(self::RECEIPT['customer']),
             // The cost stays on the server: cashiers read this too.
             'lines' => $sale->lines->map(fn ($l) => [
                 ...$l->only('id', 'name', 'name_ar', 'unit_name', 'quantity', 'unit_price', 'discount', 'price_includes_tax', 'tax_rate', 'tax_category', 'exemption_reason', 'net', 'tax', 'total'),

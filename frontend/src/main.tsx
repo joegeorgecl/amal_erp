@@ -19,7 +19,8 @@ function App() {
   return session.active ? <BusinessApp /> : <SignIn name={NAME} />
 }
 
-const client = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 15_000 } } })
+// 'always': the till has its own answer to a lost connection, so requests must not be held back.
+const client = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 15_000, networkMode: 'always' }, mutations: { networkMode: 'always' } } })
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

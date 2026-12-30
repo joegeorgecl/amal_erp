@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent as KeyEvent, t
 import { NavLink, Outlet, useNavigate } from 'react-router'
 import { api, home, session } from '../lib/api'
 import { useI18n } from '../lib/i18n'
+import { forget, useOffline } from '../lib/offline'
 
 export type NavItem = { to: string; label: string; icon: LucideIcon }
 export type NavGroup = { label: string; icon: LucideIcon; children: NavItem[] }
@@ -15,8 +16,11 @@ export function Shell({ title, userName, nav, logoutPath, banner, tools, creates
   const { t, lang, toggle } = useI18n()
   const [open, setOpen] = useState(false)
   const [finding, setFinding] = useState(false)
+  const { bills } = useOffline()
   const logout = async () => {
+    if (bills.length && !confirm(t('Some bills are not sent yet. They stay saved on this computer until somebody signs in to this shop here. Sign out?'))) return
     await api.post(logoutPath).catch(() => undefined)
+    await forget()
     session.clear()
     window.location.assign(home)
   }

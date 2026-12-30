@@ -19,7 +19,7 @@ import { Records } from './Sales'
 const sources: Record<string, [label: string, path?: string]> = {
   manual: ['Journal entry'], reversal: ['Reversal'], sale: ['Sale', '/sales'], sale_payment: ['Customer payment'], sale_return: ['Sales return', '/sales-returns'], purchase: ['Purchase invoice', '/purchases'], purchase_payment: ['Vendor payment'], purchase_return: ['Purchase return', '/purchase-returns'], opening_balance: ['Opening balance'],
   goods_receipt: ['Goods Received', '/goods-receipts'], goods_receipt_cancelled: ['Goods Received', '/goods-receipts'], delivery: ['Delivery note', '/deliveries'], delivery_cancelled: ['Delivery note', '/deliveries'],
-  transfer_sent: ['Transfer', '/transfers'], transfer_finished: ['Transfer', '/transfers'], stock_adjustment_document: ['Stock adjustment', '/adjustments'], shift: ['Shift'], voucher: ['Receipt or payment', '/vouchers'], expense: ['Expense', '/expenses'],
+  transfer_sent: ['Transfer', '/transfers'], transfer_finished: ['Transfer', '/transfers'], stock_adjustment_document: ['Stock adjustment', '/adjustments'], shift: ['Shift'], late_bill: ['Late offline bill', '/sales'], voucher: ['Receipt or payment', '/vouchers'], expense: ['Expense', '/expenses'],
 }
 const sourceOf = (type: string) => sources[type] ?? [type.replaceAll('_', ' ')]
 

@@ -1,15 +1,15 @@
 /** Only on invoices, not on receipts of the till. */
 export type BankDetails = { bank_name?: string | null; bank_account_name?: string | null; bank_account_number?: string | null; bank_iban?: string | null; bank_swift?: string | null }
 export type PosUnit = { id: number; name: string; name_ar: string | null; factor: number; decimals: boolean; price: string; wholesale_price: string | null; min_price: string | null; special_price: string | null; barcode: string | null }
-export type PosProduct = { id: number; sku: string; name: string; name_ar: string | null; category_id: number; family_id: number | null; variant: string[] | null; includes_tax: boolean; tracks_serials: boolean; tax_rate: string; stock: number | null; units: PosUnit[] }
-export type PosCustomer = { id: number; name: string; name_ar: string | null; price_level: string; credit_limit: string | null; code?: string; mobile?: string | null }
+export type PosProduct = { id: number; sku: string; name: string; name_ar: string | null; category_id: number; family_id: number | null; variant: string[] | null; includes_tax: boolean; tracks_serials: boolean; tax_rate: string; exemption_reason: string | null; stock: number | null; units: PosUnit[] }
+export type PosCustomer = { id: number; name: string; name_ar: string | null; price_level: string; credit_limit: string | null; code?: string; mobile?: string | null } & Partial<Pick<SaleDetail['customer'], 'vat_number' | 'type' | 'is_walk_in' | 'building_number' | 'street' | 'district' | 'city' | 'postal_code'>>
 export type PosFamily = { id: number; name: string; name_ar: string | null; options: { name: string; values: string[] }[] }
-export type Catalog = { company: { round_to: string; round_mode: string }; families: PosFamily[]; categories: { id: number; parent_id: number | null; name: string; name_ar: string | null }[]; walk_in: PosCustomer; products: PosProduct[] }
+export type Catalog = { company: SaleDetail['company']; branch: SaleDetail['branch']; cashier: string; families: PosFamily[]; categories: { id: number; parent_id: number | null; name: string; name_ar: string | null }[]; walk_in: PosCustomer; products: PosProduct[] }
 export type Shift = {
   id: number
   opened_at: string
   opening_cash: string
-  branch: { id: number; name: string; name_ar: string | null }
+  branch: { id: number; code: string; name: string; name_ar: string | null }
   company: { id: number; name: string; currency: string }
   can: { discount: boolean; hold: boolean; print: boolean; customers: boolean; below_minimum: boolean }
 }
@@ -20,6 +20,8 @@ export const methodNames: Record<Method, string> = { cash: 'Cash', card: 'Card',
 export type SaleDetail = {
   id: number
   number: string
+  /** Printed on the receipt of a sale that was made without internet and got another number here. */
+  offline_number: string | null
   sold_at: string
   discount: string
   net: string

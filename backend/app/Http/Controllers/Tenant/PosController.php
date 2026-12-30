@@ -25,6 +25,8 @@ use Illuminate\Support\Facades\DB;
 /** Everything the billing screen needs around a sale: the shift, the goods and held bills. */
 class PosController extends Controller
 {
+    private const CUSTOMER = ['id', 'code', 'price_level', 'credit_limit', ...SaleController::RECEIPT['customer']];
+
     public function __construct(private AccessControl $access, private SaleService $sales) {}
 
     public function current(Request $request): JsonResponse
@@ -100,16 +102,17 @@ class PosController extends Controller
         $special = SpecialPrice::today($shift->branch);
 
         return response()->json([
-            'company' => $shift->branch->company->only('round_to', 'round_mode'),
+            'company' => $shift->branch->company->only(SaleController::RECEIPT['company']),
+            'branch' => $shift->branch->only(SaleController::RECEIPT['branch']), 'cashier' => $request->user()->name,
             'categories' => Category::where(['company_id' => $shift->company_id, 'is_active' => true])->orderBy('name')->get(['id', 'parent_id', 'name', 'name_ar']),
-            'walk_in' => Customer::where(['company_id' => $shift->company_id, 'is_walk_in' => true])->first(['id', 'name', 'name_ar', 'price_level', 'credit_limit']),
+            'walk_in' => Customer::where(['company_id' => $shift->company_id, 'is_walk_in' => true])->first(self::CUSTOMER),
             'families' => ProductFamily::where('company_id', $shift->company_id)->get(['id', 'name', 'name_ar', 'options']),
-            'products' => Product::with(['units.unit:id,name,name_ar,allows_decimals', 'taxGroup:id,rate'])->where(['company_id' => $shift->company_id, 'is_active' => true])
+            'products' => Product::with(['units.unit:id,name,name_ar,allows_decimals', 'taxGroup:id,rate,exemption_reason'])->where(['company_id' => $shift->company_id, 'is_active' => true])
                 // The delivery charge can be sold at the till once it has a price of its own.
                 ->where(fn ($q) => $q->whereNull('system_key')->orWhereHas('units', fn ($u) => $u->where('selling_price', '>', 0)))->orderBy('name')->get()
                 ->map(fn (Product $p) => [
                     'id' => $p->id, 'sku' => $p->sku, 'name' => $p->name, 'name_ar' => $p->name_ar, 'category_id' => $p->category_id, 'family_id' => $p->family_id, 'variant' => $p->variant, 'includes_tax' => $p->price_includes_tax, 'tracks_serials' => $p->tracks_serials,
-                    'tax_rate' => (string) $p->taxGroup->getRawOriginal('rate'), 'stock' => $p->type === 'stock' ? (float) bcsub($stock[$p->id] ?? '0', $expired[$p->id] ?? '0', 6) : null,
+                    'tax_rate' => (string) $p->taxGroup->getRawOriginal('rate'), 'exemption_reason' => $p->taxGroup->exemption_reason, 'stock' => $p->type === 'stock' ? (float) bcsub($stock[$p->id] ?? '0', $expired[$p->id] ?? '0', 6) : null,
                     'units' => $p->units->map(fn ($u) => [
                         'id' => $u->id, 'name' => $u->unit->name, 'name_ar' => $u->unit->name_ar, 'factor' => $u->factor, 'decimals' => $u->unit->allows_decimals,
                         'price' => $u->selling_price, 'wholesale_price' => $u->wholesale_price, 'min_price' => $u->min_price, 'special_price' => $special[$u->id] ?? null, 'barcode' => $u->barcode,
@@ -118,6 +121,7 @@ class PosController extends Controller
         ]);
     }
 
+    /** `all=1`: everybody, to be kept on the till for when there is no internet. */
     public function customers(Request $request): JsonResponse
     {
         $shift = $this->requireShift($request);
@@ -126,7 +130,7 @@ class PosController extends Controller
 
         return response()->json(['data' => Customer::where(['company_id' => $shift->company_id, 'is_active' => true])
             ->where(fn ($q) => $q->whereLike('name', $search)->orWhereLike('name_ar', $search)->orWhereLike('mobile', $search)->orWhereLike('code', $search))
-            ->orderByDesc('is_walk_in')->orderBy('name')->limit(20)->get(['id', 'code', 'name', 'name_ar', 'mobile', 'price_level', 'credit_limit'])]);
+            ->orderByDesc('is_walk_in')->orderBy('name')->limit($request->boolean('all') ? 5000 : 20)->get(self::CUSTOMER)]);
     }
 
     public function held(Request $request): JsonResponse
@@ -192,7 +196,7 @@ class PosController extends Controller
 
         return [
             'id' => $shift->id, 'opened_at' => $shift->opened_at, 'opening_cash' => $shift->opening_cash,
-            'branch' => $branch->only('id', 'name', 'name_ar'), 'company' => $branch->company->only('id', 'name', 'currency'),
+            'branch' => $branch->only('id', 'code', 'name', 'name_ar'), 'company' => $branch->company->only('id', 'name', 'currency'),
             'can' => ['discount' => $can('sales.discount.override'), 'hold' => $can('sales.hold'), 'print' => $can('receipts.print'), 'customers' => $can('customers.view'), 'below_minimum' => request()->user()->is_owner],
         ];
     }

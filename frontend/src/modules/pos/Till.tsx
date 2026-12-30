@@ -7,16 +7,19 @@ import { pieces, SerialFields, SerialList } from '../../components/Serials'
 import { api, readError, session } from '../../lib/api'
 import { amount, decimalsOf, plain } from '../../lib/countries'
 import { useI18n } from '../../lib/i18n'
+import { kept, saveBill, useOffline } from '../../lib/offline'
 import { belowMinimum, calculate, discountAmount, lowest, rounding, scale, unscale } from './cart'
+import { offlineSale } from './offlineSale'
+import { OfflineStatus } from './OfflineStatus'
 import { Payment } from './Payment'
 import { MenuLink } from './MenuLink'
 import { PrintButton, Receipt } from './Receipt'
 import { SizePicker } from './SizePicker'
-import type { Catalog, ClosedShift, PosCustomer, PosFamily, PosProduct, PosUnit, SaleDetail, Shift } from './types'
+import type { Catalog, ClosedShift, Method, PosCustomer, PosFamily, PosProduct, PosUnit, SaleDetail, Shift } from './types'
 
 type Line = { unit: number; quantity: string; discount: string; serials?: string[] }
 type Cart = { lines: Line[]; customer: PosCustomer | null; discount: string }
-export type SalePayload = { uuid: string; [key: string]: unknown }
+export type SalePayload = { uuid: string; shift_id: number; customer_id: number | null; discount: string; expected_total: string; payments: { method: Method; amount: string }[]; lines: { product_unit_id: number; quantity: string; price: string; discount: string; serials?: string[] }[] }
 const empty: Cart = { lines: [], customer: null, discount: '' }
 
 export function Till({ shift, home, onClosed }: { shift: Shift; home: string; onClosed: (s: ClosedShift) => void }) {
@@ -25,7 +28,18 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
   const currency = shift.company.currency
   const places = decimalsOf(currency)
   const store = `till-${session.shop}-${shift.id}` // shift numbers start at 1 in every shop
-  const { data: catalog, error: loadError } = useQuery({ queryKey: ['pos', 'catalog', shift.id], staleTime: 60_000, refetchInterval: 120_000, queryFn: async () => (await api.get<Catalog>('pos/catalog')).data })
+  const { data: server, error: loadError } = useQuery({ queryKey: ['pos', 'catalog', shift.id], staleTime: 60_000, refetchInterval: 120_000, queryFn: () => kept(`catalog-${shift.id}`, async () => (await api.get<Catalog>('pos/catalog', { timeout: 30_000 })).data) })
+  // Everybody, so that customers can also be chosen without internet.
+  useQuery({ queryKey: ['pos', 'everybody', shift.id], enabled: shift.can.customers, staleTime: 3_600_000, queryFn: () => everybody() })
+  const { offline, bills } = useOffline()
+  // What was sold here and not sent yet has left the shelf already.
+  const catalog = useMemo(() => {
+    if (!server || !bills.length) return server
+    const gone = new Map<number, number>()
+    const factors = new Map(server.products.flatMap((p) => p.units.map((u) => [u.id, u.factor] as const)))
+    for (const b of bills) if (b.payload.shift_id === shift.id) for (const l of b.payload.lines) gone.set(l.product_unit_id, (gone.get(l.product_unit_id) ?? 0) + Number(l.quantity) * (factors.get(l.product_unit_id) ?? 1))
+    return { ...server, products: server.products.map((p) => (p.stock === null ? p : { ...p, stock: Math.round((p.stock - p.units.reduce((s, u) => s + (gone.get(u.id) ?? 0), 0)) * 1000) / 1000 })) }
+  }, [server, bills, shift.id])
 
   // Kept in the browser, so a refresh or power cut does not lose the bill being made.
   const [saved] = useState(() => JSON.parse(localStorage.getItem(store) ?? 'null') as { cart: Cart; pending: SalePayload | null } | null)
@@ -75,7 +89,7 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
   })
   const add = (unit: PosUnit) => {
     setNotice('')
-    if (units.get(unit.id)?.product.tracks_serials) return setNumbering(unit)
+    if (units.get(unit.id)?.product.tracks_serials) return offline ? setNotice(t('Products with serial numbers can only be sold with internet.')) : setNumbering(unit)
     setCart((c) => {
       const i = c.lines.findIndex((l) => l.unit === unit.id)
       return i < 0
@@ -138,7 +152,16 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
   }
   // Prices or stock changed on the server: show the new figures before taking money again.
   const stale = (message: string) => { setDialog(null); setNotice(message); void client.invalidateQueries({ queryKey: ['pos', 'catalog'] }) }
-  const pay = () => { if (ready && !pending) setDialog('pay') }
+  const numbers = rows.some((r) => r.product.tracks_serials)
+  const pay = () => {
+    if (!ready || pending) return
+    if (offline && numbers) return setNotice(t('Products with serial numbers can only be sold with internet.'))
+    setDialog('pay')
+  }
+  const saveHere = async (payload: SalePayload) => {
+    const bill = await saveBill(shift.branch.code, shift.id, { uuid: payload.uuid, payload, total: payload.expected_total, currency })
+    return offlineSale(bill, catalog!, cart.customer ?? catalog!.walk_in, rows, calcLines.map((l) => l.price), totals, extra, places)
+  }
 
   const paying = dialog === 'pay' || !!pending
   const busy = !!dialog || !!done || !!pending || !!sizes || !!numbering
@@ -148,7 +171,7 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
       if (busy) return
       if (e.key === 'F2') input.current?.focus()
       else if (e.key === 'F3') pay()
-      else if (e.key === 'F4' && shift.can.hold && rows.length) setDialog('hold')
+      else if (e.key === 'F4' && shift.can.hold && !offline && rows.length) setDialog('hold')
       // Scans also work when no field has the focus.
       else if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey && e.key !== ' ' && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement)) input.current?.focus()
     }
@@ -162,10 +185,11 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
       <header className="flex h-14 shrink-0 items-center gap-2 px-4 text-sm">
         <MenuLink to={home} />
         <span className="truncate px-2 font-semibold">{name(shift.branch)}</span>
+        <OfflineStatus />
         <Link to="/sales" className="ms-auto flex items-center gap-1.5 rounded-md px-3 py-2 hover:bg-white"><ReceiptText size={16} /> {t('Sales')}</Link>
-        {shift.can.hold && <button type="button" onClick={() => setDialog('held')} className="flex items-center gap-1.5 rounded-md px-3 py-2 hover:bg-white"><Pause size={16} /> {t('Held bills')}</button>}
+        {shift.can.hold && <button type="button" disabled={offline} onClick={() => setDialog('held')} className="disabled:opacity-40 flex items-center gap-1.5 rounded-md px-3 py-2 hover:bg-white"><Pause size={16} /> {t('Held bills')}</button>}
         <button type="button" onClick={toggle} className="flex items-center gap-1.5 rounded-md px-3 py-2 hover:bg-white"><Languages size={16} /> {lang === 'en' ? 'العربية' : 'English'}</button>
-        <Button onClick={() => setDialog('close')}>{t('Close shift')}</Button>
+        <Button disabled={offline} onClick={() => setDialog('close')}>{t('Close shift')}</Button>
       </header>
       <div className="flex min-h-0 flex-1 flex-col gap-3 px-3 pb-3 md:flex-row">
         <section className="flex min-h-0 min-w-0 flex-1 flex-col rounded-xl bg-white p-4">
@@ -228,7 +252,7 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
             {extra !== 0n && <p className="flex justify-between text-slate-500"><span>{t('Rounding')}</span><span dir="ltr">{money(extra)}</span></p>}
             <p className="flex items-baseline justify-between pt-1 text-2xl font-bold"><span>{t('Total')}</span><span dir="ltr"><span className="text-sm">{currency}</span> {money(totals.total)}</span></p>
             <div className="flex gap-2 pt-2">
-              {shift.can.hold && <Button disabled={!rows.length} onClick={() => setDialog('hold')} className="h-12!">{t('Hold')} (F4)</Button>}
+              {shift.can.hold && <Button disabled={!rows.length || offline} onClick={() => setDialog('hold')} className="h-12!">{t('Hold')} (F4)</Button>}
               <Button variant="primary" disabled={!ready} onClick={pay} className="h-12! flex-1 text-base!">{t('Pay')} (F3)</Button>
             </div>
           </div>
@@ -236,21 +260,22 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
       </div>
 
       {paying && (
-        <Payment currency={currency} total={totals.total} customer={cart.customer} pending={pending} onPending={setPending} onClose={() => setDialog(null)} onDone={finish} onStale={stale}
+        <Payment currency={currency} total={totals.total} customer={cart.customer} pending={pending} onPending={setPending} onClose={() => setDialog(null)} onDone={finish} saveHere={numbers ? null : saveHere} onStale={stale}
           build={(payments) => ({
             uuid: crypto.randomUUID(), shift_id: shift.id, customer_id: cart.customer?.id ?? null, discount: billDiscount, expected_total: unscale(totals.total, places), payments,
-            lines: rows.map(({ line, unit }, i) => ({ product_unit_id: unit.id, quantity: line.quantity, discount: calcLines[i].discount, serials: line.serials })),
+            lines: rows.map(({ line, unit }, i) => ({ product_unit_id: unit.id, quantity: line.quantity, price: calcLines[i].price, discount: calcLines[i].discount, serials: line.serials })),
           })} />
       )}
       {dialog === 'customer' && <CustomerPicker onClose={() => setDialog(null)} onPick={(c) => { setCart((x) => ({ ...x, customer: c.id === catalog?.walk_in.id ? null : c })); setDialog(null) }} />}
       {dialog === 'hold' && <HoldBill cart={cart} onClose={() => setDialog(null)} onHeld={() => { setCart(empty); setDialog(null) }} />}
       {dialog === 'held' && <HeldBills blocked={rows.length > 0} onClose={() => setDialog(null)} onResume={(c) => { setCart(c); setDialog(null) }} />}
-      {dialog === 'close' && <CloseShift shift={shift} unfinished={rows.length > 0 || !!pending} onClose={() => setDialog(null)} onClosed={(s) => { localStorage.removeItem(store); onClosed(s) }} />}
+      {dialog === 'close' && <CloseShift shift={shift} unfinished={rows.length > 0 || !!pending} unsent={bills.some((b) => b.payload.shift_id === shift.id && !b.problem)} onClose={() => setDialog(null)} onClosed={(s) => { localStorage.removeItem(store); onClosed(s) }} />}
       {sizes?.family && <SizePicker family={sizes.family} title={name(sizes.family)} products={sizes.products} price={(p) => amount(currency, price(p.units[0]))} was={(p) => was(p.units[0])} onClose={() => setSizes(null)} onPick={(p) => { add(p.units[0]); setSizes(null) }} />}
       {numbering && units.get(numbering.id) && <SerialPicker title={name(units.get(numbering.id)!.product)} branchId={shift.branch.id} productId={units.get(numbering.id)!.product.id} unit={numbering} start={cart.lines.find((l) => l.unit === numbering.id)?.serials}
         onClose={() => setNumbering(null)} onSave={(serials) => { setSerials(numbering, serials); setNumbering(null) }} />}
       {done && (
         <Sheet open onClose={() => setDone(null)} title="Sale completed" footer={<>{shift.can.print && <PrintButton sale={done} />}<Button variant="primary" autoFocus onClick={() => setDone(null)}>{t('New sale')}</Button></>}>
+          {done.id === 0 && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">{t('No internet. This bill is saved on this computer and sent later.')}</p>}
           {Number(done.change) > 0 && <div className="rounded-lg bg-green-50 p-4 text-center"><p className="text-sm text-green-800">{t('Change to give back')}</p><p dir="ltr" className="text-3xl font-bold text-green-800">{currency} {amount(currency, done.change)}</p></div>}
           <div className="rounded-lg border border-slate-200 p-4"><Receipt sale={done} /></div>
         </Sheet>
@@ -292,10 +317,17 @@ function ProductCard({ tile, name, price: priceOf, was: wasOf, onAdd }: { tile: 
   )
 }
 
+const everybody = () => kept('customers', async () => (await api.get<{ data: PosCustomer[] }>('pos/customers', { params: { all: 1 }, timeout: 30_000 })).data.data)
+const matching = (all: PosCustomer[], search: string) => {
+  const text = search.trim().toLowerCase()
+  return all.filter((c) => [c.name, c.name_ar, c.mobile, c.code].some((v) => v?.toLowerCase().includes(text))).slice(0, 20)
+}
+
 function CustomerPicker({ onPick, onClose }: { onPick: (c: PosCustomer) => void; onClose: () => void }) {
   const { t } = useI18n()
   const [search, setSearch] = useState('')
-  const { data, error } = useQuery({ queryKey: ['pos', 'customers', search], queryFn: async () => (await api.get<{ data: PosCustomer[] }>('pos/customers', { params: { search } })).data.data })
+  const { offline } = useOffline()
+  const { data, error } = useQuery({ queryKey: ['pos', 'customers', search, offline], queryFn: async () => (offline ? matching(await everybody(), search) : (await api.get<{ data: PosCustomer[] }>('pos/customers', { params: { search } })).data.data) })
   return (
     <Sheet open onClose={onClose} title="Choose customer">
       <Input autoFocus placeholder={t('Name, mobile or code')} value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -345,16 +377,17 @@ function HeldBills({ blocked, onResume, onClose }: { blocked: boolean; onResume:
   )
 }
 
-function CloseShift({ shift, unfinished, onClose, onClosed }: { shift: Shift; unfinished: boolean; onClose: () => void; onClosed: (s: ClosedShift) => void }) {
+function CloseShift({ shift, unfinished, unsent, onClose, onClosed }: { shift: Shift; unfinished: boolean; unsent: boolean; onClose: () => void; onClosed: (s: ClosedShift) => void }) {
   const { t } = useI18n()
   const [cash, setCash] = useState('')
   const [note, setNote] = useState('')
   const close = useMutation({ mutationFn: async () => (await api.post<ClosedShift>(`shifts/${shift.id}/close`, { counted_cash: cash, note: note || null })).data, onSuccess: onClosed })
   return (
-    <Sheet open onClose={onClose} title="Close shift" footer={<><Button onClick={onClose}>{t('Cancel')}</Button><Button variant="primary" type="submit" form="close" disabled={unfinished || close.isPending}>{t('Close shift')}</Button></>}>
+    <Sheet open onClose={onClose} title="Close shift" footer={<><Button onClick={onClose}>{t('Cancel')}</Button><Button variant="primary" type="submit" form="close" disabled={unfinished || unsent || close.isPending}>{t('Close shift')}</Button></>}>
       <form id="close" onSubmit={(e) => { e.preventDefault(); close.mutate() }} className="space-y-4">
         <ErrorNote message={close.error ? readError(close.error).message : undefined} />
         {unfinished && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">{t('Finish or hold the current bill first.')}</p>}
+        {unsent && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">{t('Some bills are still being sent. Wait a moment.')}</p>}
         <p className="text-sm text-slate-600">{t('Count all the cash in the drawer, including the cash you started with.')}</p>
         <Field label="Cash counted" required>{(id) => <Input id={id} type="number" min={0} step="any" required autoFocus value={cash} onChange={(e) => setCash(e.target.value)} />}</Field>
         <Field label="Note">{(id) => <Input id={id} maxLength={255} value={note} onChange={(e) => setNote(e.target.value)} />}</Field>

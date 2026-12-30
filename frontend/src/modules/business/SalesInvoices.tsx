@@ -192,7 +192,7 @@ export function SalePage({ base }: { base: string }) {
         {sale.can_print && <PrintAction label="Print invoice" auto={sale.is_invoice}><InvoiceA4 sale={sale} /></PrintAction>}
         {sale.can_receive && <Button variant="primary" onClick={() => { setUuid(crypto.randomUUID()); setMode('pay') }}>{t('Record payment')}</Button>}
       </>}>
-      <Panel><Facts items={[['Customer', sale.customer.name], ['VAT number', sale.customer.vat_number], ['Date', when(sale.sold_at)], ['Pay before', sale.due_date && date(sale.due_date)], ['Branch', sale.branch.name], ['Salesperson', sale.salesperson], ['Created by', sale.cashier], ["Customer's order number", sale.reference], ['Order', sale.document_number], ['Delivery note', sale.delivery_number], ['Note', sale.note]]} /></Panel>
+      <Panel><Facts items={[['Number on the receipt', sale.offline_number], ['Customer', sale.customer.name], ['VAT number', sale.customer.vat_number], ['Date', when(sale.sold_at)], ['Pay before', sale.due_date && date(sale.due_date)], ['Branch', sale.branch.name], ['Salesperson', sale.salesperson], ['Created by', sale.cashier], ["Customer's order number", sale.reference], ['Order', sale.document_number], ['Delivery note', sale.delivery_number], ['Note', sale.note]]} /></Panel>
       <Table rows={sale.lines} columns={[
         { header: 'Product', cell: (l) => <><p>{l.name}</p>{l.name_ar && <p className="text-xs text-slate-500"><bdi>{l.name_ar}</bdi></p>}<SerialList serials={l.serials} /></> },
         { header: 'Quantity', cell: (l) => <>{plain(l.quantity)} {l.unit_name}{Number(l.returned) > 0 && <p className="text-xs text-red-600">{t('Returned')}: {plain(l.returned)}</p>}</> },
