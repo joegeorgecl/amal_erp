@@ -371,6 +371,65 @@ class PurchaseTest extends TestCase
         $this->send('GET', "stock-adjustments?company_id=$this->company")->assertJsonCount(3, 'data');
     }
 
+    public function test_staff_ask_somebody_approves_and_the_buyer_orders_in_parts(): void
+    {
+        [$manager, $buyer] = [$this->staff('manager', 'Branch Manager'), $this->staff('buyer', 'Inventory Manager')];
+        $ask = fn (array $lines, ?string $token = null) => $this->send('POST', 'purchase-requests', ['uuid' => (string) Str::uuid(), 'branch_id' => $this->branch, 'note' => 'For the weekend',
+            'lines' => array_map(fn ($l) => ['product_unit_id' => $l[0], 'quantity' => $l[1]], $lines)], $token);
+        $decide = fn (int $id, string $action, ?string $token = null, ?string $reason = null) => $this->send('POST', "purchase-requests/$id/decide", ['action' => $action, 'reason' => $reason], $token);
+        $waiting = fn (?string $token = null) => count($this->send('GET', "purchase-requests?company_id=$this->company&waiting=1", [], $token)->assertOk()->json('data'));
+        $status = fn (int $id) => $this->send('GET', "purchase-requests/$id")->json('status');
+
+        $ask([[$this->piece, '5'], [$this->carton, '1']], $manager)->assertStatus(422)->assertJsonPath('code', 'duplicate_product');
+        $id = $ask([[$this->carton, '2']], $manager)->assertCreated()->assertJsonPath('number', 'MAIN-PR-000001')->json('id');
+        $this->assertSame([1, 0, 0], [$waiting(), $waiting($manager), $waiting($buyer)]);
+        $this->order([[$this->carton, '2', '12']], '27.60', ['purchase_request_id' => $id], $buyer)->assertStatus(422)->assertJsonPath('code', 'invalid_status');
+
+        // Only who may approve orders approves requests
+        $decide($id, 'approve', $manager)->assertForbidden();
+        $decide($id, 'approve', $buyer)->assertForbidden();
+        $decide($id, 'approve')->assertOk()->assertJsonPath('status', 'approved');
+        $this->assertSame([0, 1], [$waiting($manager), $waiting($buyer)]);
+        $this->send('GET', "purchase-requests/$id/form", [], $manager)->assertForbidden();
+        $this->send('GET', "purchase-requests/$id/form", [], $buyer)->assertOk()->assertJsonPath('lines.0.quantity', '2.000')->assertJsonPath('lines.0.unit', $this->carton);
+
+        // 30 of 48 pieces are ordered in another unit. One more carton covers the rest.
+        $this->order([[$this->piece, '30', '0.50']], '17.25', ['purchase_request_id' => $id], $buyer)->assertCreated()->assertJsonPath('request_number', 'MAIN-PR-000001');
+        $this->send('GET', "purchase-requests/$id", [], $manager)->assertOk()->assertJsonPath('status', 'partly')->assertJsonPath('lines.0.ordered', '1.250')->assertJsonPath('orders', [])
+            ->assertJsonPath('can', ['approve' => false, 'reject' => false, 'cancel' => false, 'close' => false, 'order' => false]);
+        $this->send('GET', "purchase-requests/$id/form", [], $buyer)->assertJsonPath('lines.0.quantity', '1');
+        $second = $this->order([[$this->carton, '1', '12']], '13.80', ['purchase_request_id' => $id], $buyer)->assertCreated()->json('id');
+        $this->assertSame('done', $status($id));
+        $this->order([[$this->carton, '1', '12']], '13.80', ['purchase_request_id' => $id], $buyer)->assertStatus(422);
+
+        // A cancelled order opens the request again, and the rest can be given up
+        $this->send('POST', "purchase-orders/$second/status", ['action' => 'cancel'], $buyer)->assertOk();
+        $this->assertSame('partly', $status($id));
+        $this->send('GET', "purchase-requests/$id", [], $buyer)->assertJsonCount(2, 'orders');
+        $decide($id, 'cancel', $manager)->assertStatus(422);
+        $decide($id, 'close', $buyer)->assertOk()->assertJsonPath('status', 'closed');
+
+        $other = $ask([[$this->piece, '3']], $manager)->json('id');
+        $decide($other, 'reject')->assertStatus(422); // why?
+        $decide($other, 'reject', null, 'Enough in stock')->assertOk();
+        $this->send('GET', "purchase-requests/$other", [], $manager)->assertJsonPath('answer', 'Enough in stock')->assertJsonPath('status', 'rejected');
+        $third = $ask([[$this->piece, '3']], $manager)->json('id');
+        $decide($third, 'cancel', $manager)->assertOk();
+        $this->send('GET', "purchase-requests?company_id=$this->company&status=cancelled")->assertJsonCount(1, 'data');
+
+        // Another branch and a cashier have nothing to do with it. Who may only ask does not see the cost.
+        $far = $this->send('POST', 'branches', ['company_id' => $this->company, 'code' => 'B2', 'name' => 'Second'])->assertCreated()->json('id');
+        $stranger = $this->staff('stranger', 'Branch Manager', $far);
+        $this->send('GET', "purchase-requests/$id", [], $stranger)->assertForbidden();
+        $this->send('GET', "purchase-requests?company_id=$this->company", [], $stranger)->assertJsonCount(0, 'data');
+        $this->send('GET', "purchase-requests?company_id=$this->company", [], $this->staff('till', 'Cashier'))->assertForbidden();
+        $this->t->run(fn () => DB::table('role_permissions')->insert(['role_id' => Role::where('name', 'Cashier')->first()->id, 'permission' => 'purchases.request']));
+        $asker = $this->staff('asker', 'Cashier');
+        $this->assertArrayNotHasKey('cost_price', $this->send('GET', "stock/products?branch_id=$this->branch&search=Water", [], $asker)->assertOk()->json('data.0'));
+        $ask([[$this->piece, '3']], $asker)->assertCreated();
+        $this->assertArrayHasKey('cost_price', $this->send('GET', "stock/products?branch_id=$this->branch&search=Water", [], $buyer)->json('data.0'));
+    }
+
     public function test_each_role_can_do_only_its_part(): void
     {
         $cashier = $this->staff('till', 'Cashier');

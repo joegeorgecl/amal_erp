@@ -23,6 +23,8 @@ class SalesDocumentService
     /** What each type can be made from. */
     public const SOURCES = ['proforma' => ['quotation'], 'order' => ['quotation', 'proforma']];
 
+    private const TRANSPORT = ['driver', 'driver_phone', 'vehicle_number', 'carrier', 'waybill', 'ship_to'];
+
     public function __construct(private SaleService $sales, private StockService $stock, private DocumentLines $lines) {}
 
     public function save(User $user, Branch $branch, array $data, bool $mayDiscount, ?SalesDocument $document): SalesDocument
@@ -145,7 +147,7 @@ class SalesDocumentService
             // Stock movements refer to the delivery, so it is created first and gets its value afterwards.
             $delivery = Delivery::create([
                 ...$this->lines->header($user, $branch, $data['uuid'], 'DN'), 'sales_document_id' => $order->id, 'customer_id' => $order->customer_id,
-                'driver' => $data['driver'] ?? null, 'note' => $data['note'] ?? null, 'value' => '0',
+                ...array_intersect_key($data, array_flip(self::TRANSPORT)), 'note' => $data['note'] ?? null, 'value' => '0',
             ]);
             $total = 0;
             foreach ($data['lines'] as $input) {
@@ -158,6 +160,22 @@ class SalesDocumentService
             $delivery->update(['value' => Money::fromMinor($total, $places)]);
             $this->lines->post($branch, $branch->company->today(), "Delivery $delivery->number", 'delivery', $delivery->id, $places, ['goods_delivered' => $total, 'inventory' => -$total]);
             AuditLog::record('created', $delivery, null, $delivery->only('number', 'value'), $branch->company_id, $branch->id);
+
+            return $delivery;
+        });
+    }
+
+    /** Goods and money stay as they are, so this can be written down at any time. */
+    public function setTransport(Delivery $delivery, array $data): Delivery
+    {
+        return DB::transaction(function () use ($delivery, $data) {
+            $delivery = Delivery::lockForUpdate()->find($delivery->id);
+            if ($delivery->cancelled_at) {
+                throw new ApiException('invalid_status', 'This delivery was cancelled.');
+            }
+            $before = $delivery->only(self::TRANSPORT);
+            $delivery->update(array_intersect_key($data, $before));
+            AuditLog::record('updated', $delivery, $before, $delivery->only(self::TRANSPORT), $delivery->company_id, $delivery->branch_id);
 
             return $delivery;
         });

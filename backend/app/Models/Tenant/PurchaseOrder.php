@@ -14,6 +14,11 @@ class PurchaseOrder extends BranchDocument
         return $this->belongsTo(Vendor::class);
     }
 
+    public function request(): BelongsTo
+    {
+        return $this->belongsTo(PurchaseRequest::class, 'purchase_request_id');
+    }
+
     public function lines(): HasMany
     {
         return $this->hasMany(PurchaseOrderLine::class)->orderBy('id');

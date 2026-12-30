@@ -4,10 +4,10 @@ import { useParams, useSearchParams } from 'react-router'
 import { DocForm, DocPage, Panel, PrintAction, SaveButtons, useOpen } from '../../components/DocPage'
 import { Badge, Button, ErrorNote, Field, Input, Table } from '../../components/ui'
 import { api, readError } from '../../lib/api'
-import { amount, money, plain } from '../../lib/countries'
+import { amount, decimalsOf, money, plain } from '../../lib/countries'
 import { useI18n } from '../../lib/i18n'
 import { useCompany, useMe } from './data'
-import { BranchField, date, emptyPricing, Facts, PricingEditor, today, useBranchChoice, usePricing, VendorField, type Pricing } from './documents'
+import { BranchField, date, emptyPricing, Facts, PricingEditor, today, useBranchChoice, usePricing, VendorField, type PickProduct, type Pricing } from './documents'
 import { pieces, SerialFields, SerialList } from '../../components/Serials'
 import { BatchFields, BatchList, batchesReady, batchPayload, type Batch, type BatchInput } from './Expiry'
 import { Both, PrintSheet } from './PrintSheet'
@@ -16,7 +16,7 @@ import { Records, when } from './Sales'
 type OrderRow = { id: number; number: string; order_date: string; expected_date: string | null; total: string; status: string; vendor: string; branch: string; progress: 'none' | 'part' | 'all' }
 type Order = {
   id: number; number: string; status: string; order_date: string; expected_date: string | null; with_tax: boolean; prices_include_tax: boolean; discount: string; net: string; tax: string; total: string; note: string | null
-  branch_id: number; branch: string; user: string; vendor: { id: number; name: string }
+  branch_id: number; branch: string; user: string; purchase_request_id: number | null; request_number: string | null; vendor: { id: number; name: string }
   lines: { id: number; product_id: number; product_unit_id: number | null; name: string; name_ar: string | null; unit_name: string; quantity: string; unit_price: string; discount: string; tax_rate: string; total: string; received: string; tracks_expiry: boolean; tracks_serials: boolean; factor: number }[]
   receipts: { id: number; number: string; created_at: string; cancelled: boolean }[]
   can: Record<'edit' | 'approve' | 'receive' | 'cancel' | 'close', boolean>
@@ -25,7 +25,7 @@ type Order = {
 const progressOf = (o: Order): OrderRow['progress'] =>
   o.lines.every((l) => Number(l.received) >= Number(l.quantity)) ? 'all' : o.lines.some((l) => Number(l.received) > 0) ? 'part' : 'none'
 
-function OrderBadge({ status, progress }: { status: string; progress?: OrderRow['progress'] }) {
+export function OrderBadge({ status, progress }: { status: string; progress?: OrderRow['progress'] }) {
   const { t } = useI18n()
   if (status === 'approved' && progress === 'all') return <Badge tone="green">{t('Received')}</Badge>
   if (status === 'approved' && progress === 'part') return <Badge tone="amber">{t('Partly received')}</Badge>
@@ -52,19 +52,29 @@ export function PurchaseOrders() {
   )
 }
 
+/** What was asked for and is not ordered yet. `unit` is null when it cannot be ordered any more. */
+type Asked = { id: number; number: string; note: string | null; needed_by: string | null; branch_id: number; branch: string; lines: { product: PickProduct; unit: number | null; name: string; quantity: string }[] }
+
 export function NewPurchaseOrder() {
   const open = useOpen()
-  return <OrderForm onClose={() => open('/purchase-orders')} onSaved={(id, print) => open(`/purchase-orders/${id}`, print)} />
+  const { t } = useI18n()
+  const id = Number(useSearchParams()[0].get('request'))
+  const { data, error } = useQuery({ queryKey: ['purchase-request', id, 'form'], enabled: id > 0, gcTime: 0, staleTime: Infinity, queryFn: async () => (await api.get<Asked>(`purchase-requests/${id}/form`)).data })
+  if (error) return <ErrorNote message={readError(error).message} />
+  if (id && !data) return <p className="p-6 text-sm text-slate-500">{t('Loading…')}</p>
+  return <OrderForm key={id} asked={id ? data : undefined} onClose={() => open(id ? `/purchase-requests/${id}` : '/purchase-orders')} onSaved={(saved, print) => open(`/purchase-orders/${saved}`, print)} />
 }
 
-function OrderForm({ order, onClose, onSaved }: { order?: Order; onClose: () => void; onSaved: (id: number, print: boolean) => void }) {
+function OrderForm({ order, asked, onClose, onSaved }: { order?: Order; asked?: Asked; onClose: () => void; onSaved: (id: number, print: boolean) => void }) {
+  const { t } = useI18n()
+  const { company } = useCompany()
   const client = useQueryClient()
   const [uuid] = useState(() => crypto.randomUUID())
   const choice = useBranchChoice()
-  const branchId = order?.branch_id ?? choice.branch?.id ?? 0
+  const branchId = order?.branch_id ?? asked?.branch_id ?? choice.branch?.id ?? 0
   const [vendor, setVendor] = useState(order?.vendor.id ?? 0)
   const [orderDate, setOrderDate] = useState(order?.order_date.slice(0, 10) ?? today())
-  const [expected, setExpected] = useState(order?.expected_date?.slice(0, 10) ?? '')
+  const [expected, setExpected] = useState(order?.expected_date?.slice(0, 10) ?? (asked?.needed_by && asked.needed_by.slice(0, 10) >= today() ? asked.needed_by.slice(0, 10) : ''))
   const [note, setNote] = useState(order?.note ?? '')
   const initial: Pricing = order ? {
     withTax: order.with_tax, includeTax: order.prices_include_tax, discount: Number(order.discount) ? plain(order.discount) : '', rounding: '',
@@ -72,12 +82,16 @@ function OrderForm({ order, onClose, onSaved }: { order?: Order; onClose: () => 
       key: -l.id, unit: l.product_unit_id, quantity: plain(l.quantity), price: plain(l.unit_price), discount: Number(l.discount) ? plain(l.discount) : '',
       product: { id: l.product_id, name: l.name, name_ar: l.name_ar, tax_rate: Number(l.tax_rate), units: [{ id: l.product_unit_id, name: l.unit_name, factor: 1 }] },
     }])),
-  } : emptyPricing
+  } : asked ? { ...emptyPricing, lines: asked.lines.flatMap((l, i) => {
+    const unit = l.unit !== null && l.product.units.find((u) => u.id === l.unit)
+    return unit ? [{ key: -i - 1, product: l.product, unit: unit.id, quantity: plain(l.quantity), price: plain((Number(l.product.cost_price ?? 0) * unit.factor).toFixed(decimalsOf(company.currency))), discount: '' }] : []
+  }) } : emptyPricing
+  const gone = asked?.lines.filter((l) => l.unit === null).map((l) => l.name) ?? []
   const [first] = useState(initial)
   const pricing = usePricing(first)
   const save = useMutation({
     mutationFn: async (print: boolean) => {
-      const body = { ...pricing.payload, uuid, branch_id: branchId, vendor_id: vendor, order_date: orderDate, expected_date: expected || null, note: note || null, lines: pricing.value.lines.map((l) => ({ product_unit_id: l.unit, quantity: l.quantity, unit_price: l.price, discount: l.discount || '0' })) }
+      const body = { ...pricing.payload, uuid, branch_id: branchId, purchase_request_id: asked?.id, vendor_id: vendor, order_date: orderDate, expected_date: expected || null, note: note || null, lines: pricing.value.lines.map((l) => ({ product_unit_id: l.unit, quantity: l.quantity, unit_price: l.price, discount: l.discount || '0' })) }
       const saved = (await (order ? api.put<Order>(`purchase-orders/${order.id}`, body) : api.post<Order>('purchase-orders', body))).data
       return { id: saved.id, print }
     },
@@ -85,12 +99,14 @@ function OrderForm({ order, onClose, onSaved }: { order?: Order; onClose: () => 
   })
   const error = save.error ? readError(save.error) : null
   return (
-    <DocPage title={order ? 'Edit Order' : 'New Order'} description={order?.number} onClose={onClose} actions={<SaveButtons form="order" label="Save draft" print={!order} disabled={!pricing.ready || !vendor || save.isPending} />}>
+    <DocPage title={order ? 'Edit Order' : 'New Order'} description={order?.number ?? asked?.number} onClose={onClose} actions={<SaveButtons form="order" label="Save draft" print={!order} disabled={!pricing.ready || !vendor || save.isPending} />}>
       <DocForm id="order" dirty={!save.isSuccess && (pricing.value !== first || vendor !== (order?.vendor.id ?? 0))} onSave={(print) => save.mutate(print)}>
         <ErrorNote message={error?.message} />
+        {gone.length > 0 && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">{t('No longer available')}: {gone.join(', ')}</p>}
+        {asked && <Panel><Facts items={[['Purchase request', asked.number], ['Deliver to', asked.branch], ['Note', asked.note]]} /><p className="mt-3 text-sm text-slate-500">{t('Remove what you buy from another vendor. It stays on the request for the next order.')}</p></Panel>}
         <Panel title="Order details"><div className="grid gap-4 sm:grid-cols-2">
           <VendorField value={vendor} onChange={(v) => { setVendor(v?.id ?? 0); if (v) pricing.set({ withTax: !!v.vat_number }) }} />
-          {!order && <BranchField choice={choice} label="Deliver to" />}
+          {!order && !asked && <BranchField choice={choice} label="Deliver to" />}
           <Field label="Order date" required error={error?.fields.order_date}>{(id) => <Input id={id} type="date" required value={orderDate} onChange={(e) => setOrderDate(e.target.value)} />}</Field>
           <Field label="Expected" error={error?.fields.expected_date}>{(id) => <Input id={id} type="date" min={orderDate} value={expected} onChange={(e) => setExpected(e.target.value)} />}</Field>
         </div></Panel>
@@ -127,7 +143,7 @@ export function PurchaseOrderPage() {
     </>}>
       <ErrorNote message={error || act.error ? readError(error ?? act.error).message : undefined} />
       {order && <>
-        <Panel><Facts items={[['Vendor', order.vendor.name], ['Deliver to', order.branch], ['Order date', date(order.order_date)], ['Expected', order.expected_date && date(order.expected_date)], ['Created by', order.user], ['Note', order.note]]} /></Panel>
+        <Panel><Facts items={[['Vendor', order.vendor.name], ['Deliver to', order.branch], ['Order date', date(order.order_date)], ['Expected', order.expected_date && date(order.expected_date)], ['Purchase request', order.request_number && <button type="button" className="font-mono text-brand hover:underline" onClick={() => open(`/purchase-requests/${order.purchase_request_id}`)}>{order.request_number}</button>], ['Created by', order.user], ['Note', order.note]]} /></Panel>
         <Table rows={order.lines} columns={[
           { header: 'Product', cell: (l) => l.name },
           { header: 'Ordered', cell: (l) => `${plain(l.quantity)} ${l.unit_name}` },

@@ -17,6 +17,7 @@ use App\Http\Controllers\Tenant\PeriodController;
 use App\Http\Controllers\Tenant\PosController;
 use App\Http\Controllers\Tenant\PurchaseController;
 use App\Http\Controllers\Tenant\PurchaseOrderController;
+use App\Http\Controllers\Tenant\PurchaseRequestController;
 use App\Http\Controllers\Tenant\ReportController;
 use App\Http\Controllers\Tenant\RoleController;
 use App\Http\Controllers\Tenant\SaleController;
@@ -147,6 +148,7 @@ Route::middleware(ResolveTenant::class)->group(function () {
             Route::get('deliveries', [SalesDocumentController::class, 'deliveries']);
             Route::get('deliveries/{id}', [SalesDocumentController::class, 'delivery'])->whereNumber('id');
             Route::get('deliveries/{id}/form', [SalesDocumentController::class, 'deliveryForm'])->whereNumber('id');
+            Route::put('deliveries/{id}/transport', [SalesDocumentController::class, 'transport'])->whereNumber('id');
             Route::post('deliveries/{id}/cancel', [SalesDocumentController::class, 'cancelDelivery'])->whereNumber('id');
 
             Route::get('document-series', [DocumentSeriesController::class, 'index']);
@@ -186,6 +188,11 @@ Route::middleware(ResolveTenant::class)->group(function () {
             Route::post('stock-transfers/{id}/cancel', [StockController::class, 'cancelTransfer'])->whereNumber('id');
 
             Route::get('purchase-vendors', [PurchaseOrderController::class, 'vendors']);
+            Route::get('purchase-requests', [PurchaseRequestController::class, 'index']);
+            Route::post('purchase-requests', [PurchaseRequestController::class, 'store']);
+            Route::get('purchase-requests/{id}', [PurchaseRequestController::class, 'show'])->whereNumber('id');
+            Route::get('purchase-requests/{id}/form', [PurchaseRequestController::class, 'form'])->whereNumber('id');
+            Route::post('purchase-requests/{id}/decide', [PurchaseRequestController::class, 'decide'])->whereNumber('id');
             Route::get('purchase-orders', [PurchaseOrderController::class, 'index']);
             Route::post('purchase-orders', [PurchaseOrderController::class, 'store']);
             Route::get('purchase-orders/{id}', [PurchaseOrderController::class, 'show'])->whereNumber('id');

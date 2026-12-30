@@ -25,6 +25,12 @@ class SalesDocumentController extends DocumentController
 
     private const FIGURES = ['quantity', 'unit_price', 'discount', 'expected_total'];
 
+    /** How the goods travel. Often only known after the delivery note was written. */
+    private const TRANSPORT = [
+        'driver' => 'nullable|string|max:100', 'driver_phone' => 'nullable|string|max:30', 'vehicle_number' => 'nullable|string|max:30',
+        'carrier' => 'nullable|string|max:100', 'waybill' => 'nullable|string|max:60', 'ship_to' => 'nullable|string|max:255',
+    ];
+
     public function __construct(AccessControl $access, private SalesDocumentService $documents, private SalesForm $form)
     {
         parent::__construct($access);
@@ -95,11 +101,18 @@ class SalesDocumentController extends DocumentController
     {
         $order = $this->document($request, SalesDocument::class, $id, 'sales.deliver');
         $data = $this->strings($request->validate([
-            'uuid' => 'required|uuid', 'driver' => 'nullable|string|max:100', 'note' => 'nullable|string|max:500', 'lines' => 'required|array|min:1|max:300',
+            'uuid' => 'required|uuid', ...self::TRANSPORT, 'note' => 'nullable|string|max:500', 'lines' => 'required|array|min:1|max:300',
             'lines.*.line_id' => 'required|integer|distinct', 'lines.*.quantity' => ['required', ...self::QUANTITY], ...SerialService::RULES,
         ]), self::FIGURES);
 
         return response()->json($this->documents->deliver($request->user(), $order, $data)->only('id', 'number'), 201);
+    }
+
+    public function transport(Request $request, int $id): JsonResponse
+    {
+        $delivery = $this->document($request, Delivery::class, $id, 'sales.deliver');
+
+        return response()->json($this->documents->setTransport($delivery, $request->validate(self::TRANSPORT))->only('id', 'number'));
     }
 
     public function deliveries(Request $request): JsonResponse
@@ -111,7 +124,7 @@ class SalesDocumentController extends DocumentController
                 ->orWhereHas('customer', fn ($c) => $c->whereLike('name', "%$search%"))->orWhereHas('order', fn ($o) => $o->whereLike('number', "%$search%"))));
 
         return $this->page($query, fn (Delivery $d) => [
-            ...$d->only('id', 'number', 'created_at', 'driver'), 'customer' => $d->customer->name, 'branch' => $d->branch->name, 'user' => $d->user->name,
+            ...$d->only('id', 'number', 'created_at', 'driver', 'vehicle_number'), 'customer' => $d->customer->name, 'branch' => $d->branch->name, 'user' => $d->user->name,
             'order_number' => $d->order->number, 'sale_number' => $d->sale?->number, 'status' => self::deliveryStatus($d),
         ]);
     }
@@ -123,11 +136,11 @@ class SalesDocumentController extends DocumentController
         $serials = SerialService::onLines($d->lines, SerialService::of('delivery', $d->id));
 
         return response()->json([
-            ...$d->only('id', 'number', 'created_at', 'driver', 'note', 'sales_document_id'), 'branch' => $d->branch->name, 'user' => $d->user->name, 'customer' => $this->customer($d),
+            ...$d->only('id', 'number', 'created_at', 'note', 'sales_document_id', ...array_keys(self::TRANSPORT)), 'branch' => $d->branch->name, 'user' => $d->user->name, 'customer' => $this->customer($d),
             'order_number' => $d->order->number, 'reference' => $d->order->reference, 'sale_id' => $d->sale?->id, 'sale_number' => $d->sale?->number, 'status' => $status,
             'lines' => $d->lines->map(fn ($l) => [...$l->only('id', 'name', 'name_ar', 'unit_name', 'quantity'), 'serials' => $serials[$l->id]]),
             'can' => [
-                'cancel' => $status === 'open' && $this->can($request->user(), 'sales.deliver', $d->branch),
+                'cancel' => $status === 'open' && $this->can($request->user(), 'sales.deliver', $d->branch), 'transport' => $status !== 'cancelled' && $this->can($request->user(), 'sales.deliver', $d->branch),
                 'invoice' => $status === 'open' && $this->can($request->user(), 'sales.invoice', $d->branch),
             ],
         ]);

@@ -58,7 +58,7 @@ class PurchaseOrderController extends DocumentController
     public function store(Request $request): JsonResponse
     {
         $branch = $this->branch($request, 'purchases.manage');
-        $data = $this->validated($request, ['uuid' => 'required|uuid']);
+        $data = $this->validated($request, ['uuid' => 'required|uuid', 'purchase_request_id' => 'nullable|integer']);
 
         return response()->json($this->present($this->purchases->saveOrder($request->user(), $branch, $data, null), $request), 201);
     }
@@ -149,7 +149,7 @@ class PurchaseOrderController extends DocumentController
 
     private function present(PurchaseOrder $order, Request $request): array
     {
-        $order = PurchaseOrder::with(['branch.company', 'vendor', 'user:id,name', 'lines', 'receipts'])->find($order->id);
+        $order = PurchaseOrder::with(['branch.company', 'vendor', 'user:id,name', 'lines', 'receipts', 'request:id,number'])->find($order->id);
         $received = PurchaseService::received($order->id);
         $dated = Product::whereIn('id', $order->lines->pluck('product_id'))->where('tracks_expiry', true)->pluck('id')->flip();
         $numbered = Product::whereIn('id', $order->lines->pluck('product_id'))->where('tracks_serials', true)->pluck('id')->flip();
@@ -159,7 +159,7 @@ class PurchaseOrderController extends DocumentController
         $manage = $this->can($user, 'purchases.manage', $order->branch);
 
         return [
-            ...$order->only('id', 'number', 'status', 'order_date', 'expected_date', 'with_tax', 'prices_include_tax', 'discount', 'net', 'tax', 'total', 'note', 'branch_id', 'created_at'),
+            ...$order->only('id', 'number', 'status', 'order_date', 'expected_date', 'with_tax', 'prices_include_tax', 'discount', 'net', 'tax', 'total', 'note', 'branch_id', 'created_at', 'purchase_request_id'), 'request_number' => $order->request?->number,
             'vendor' => $order->vendor->only('id', 'name', 'vat_number'), 'branch' => $order->branch->name, 'user' => $order->user->name,
             'lines' => $order->lines->map(fn ($l) => [
                 ...$l->only('id', 'product_id', 'name', 'name_ar', 'unit_name', 'quantity', 'unit_price', 'discount', 'tax_rate', 'total'), 'received' => $received[$l->id] ?? '0',

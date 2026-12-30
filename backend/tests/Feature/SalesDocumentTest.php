@@ -202,6 +202,13 @@ class SalesDocumentTest extends TestCase
         $waiting = $report('not-invoiced?kind=customer')->assertJsonCount(1, 'rows')->assertJsonPath('rows.0.id', $delivery)->json('totals');
         $this->assertSame([12.0, 17.39], [(float) $waiting['cost'], (float) $waiting['net']]);
 
+        // How it travels is often known later. It is not part of the books, so it can still be written down.
+        $transport = ['driver' => 'Salim', 'driver_phone' => '+96890000000', 'vehicle_number' => '1234 A', 'carrier' => null, 'waybill' => 'WB-7', 'ship_to' => 'Gate 3'];
+        $this->send('PUT', "deliveries/$delivery/transport", $transport)->assertOk();
+        $this->send('GET', "deliveries/$delivery")->assertJsonPath('vehicle_number', '1234 A')->assertJsonPath('ship_to', 'Gate 3')->assertJsonPath('can.transport', true);
+        $this->send('PUT', "deliveries/$delivery/transport", $transport, $this->staff('till', 'Cashier'))->assertForbidden();
+        $this->send('PUT', "deliveries/$wrong/transport", $transport)->assertStatus(422);
+
         // The invoice for the order counts for the quotation too
         $this->invoice([], '20', ['delivery_id' => $delivery, ...$this->fromForm("deliveries/$delivery")])->assertCreated();
         $report('not-invoiced?kind=customer')->assertJsonCount(0, 'rows');

@@ -134,13 +134,15 @@ class StockController extends DocumentController
     {
         $branch = Branch::find($request->validate(['branch_id' => 'required|integer'])['branch_id']);
         $user = $request->user();
-        if (! $branch || ! collect(['purchases.manage', 'inventory.transfer', 'inventory.adjust'])->contains(fn ($p) => $this->can($user, $p, $branch))) {
+        $handlesStock = $branch && collect(['purchases.manage', 'inventory.transfer', 'inventory.adjust'])->contains(fn ($p) => $this->can($user, $p, $branch));
+        if (! $branch || (! $handlesStock && ! $this->can($user, 'purchases.request', $branch))) {
             $this->access->deny();
         }
         $rows = Product::where(['products.company_id' => $branch->company_id, 'type' => 'stock', 'is_active' => true])
             ->where(fn (Builder $q) => $this->matches($q, $this->search($request)))->orderBy('name')->orderBy('id')->limit(20)->get();
 
-        return response()->json(['data' => $picks->present($rows, $branch)]);
+        // Who may only ask for goods does not see what they cost.
+        return response()->json(['data' => $picks->present($rows, $branch)->map(fn ($p) => $handlesStock ? $p : array_diff_key($p, ['cost_price' => 1]))]);
     }
 
     /** Everything that went in or out of one product in one branch. */

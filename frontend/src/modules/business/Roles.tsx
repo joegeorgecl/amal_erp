@@ -50,6 +50,7 @@ export function Roles() {
 // Where the technical name would say too little.
 const named: Record<string, string> = {
   'sales.invoice': 'Write sales invoices', 'sales.receive_payment': 'Record customer payments', 'sales.quote': 'Write quotations and orders', 'sales.deliver': 'Send goods (delivery notes)',
+  'purchases.request': 'Ask for goods to be bought', 'purchases.approve': 'Approve purchase requests and orders',
   'expenses.view': 'See expenses', 'expenses.manage': 'Enter and cancel expenses', 'accounting.journal.post': 'Write journal entries and other receipts and payments',
   'reports.branch.view': 'See the reports of a branch', 'reports.company.view': 'See the reports of the whole company', 'reports.export': 'Download reports for Excel',
 }

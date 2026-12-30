@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Inbox, ScanBarcode, ArrowLeftRight, BadgePercent, CalendarClock, BellRing, CalendarDays, Coins, Gauge, History, ShoppingCart, TriangleAlert, Banknote, BarChart3, CircleDollarSign, HandCoins, Landmark, NotebookPen, Percent, PieChart, Receipt as ReceiptIcon, TrendingUp, UserRoundMinus, UserRoundPlus, Wallet, BookOpen, Box, Building, Calculator, ClipboardList, Clock, Barcode, Contact, Database, FileMinus, FileQuestion, Hash, LayoutDashboard, MonitorSmartphone, Package, PackageCheck, PackageX, FileText, ReceiptText, Ruler, Scale, ScrollText, Settings, ShieldCheck, ShoppingBag, SlidersHorizontal, Store, Tag, Tags, Truck, Undo2, Users, Shirt, LockKeyhole, TicketPercent } from 'lucide-react'
+import { Inbox, ScanBarcode, ArrowLeftRight, BadgePercent, CalendarClock, BellRing, CalendarDays, Coins, Gauge, History, ShoppingCart, TriangleAlert, Banknote, BarChart3, CircleDollarSign, HandCoins, Landmark, NotebookPen, Percent, PieChart, Receipt as ReceiptIcon, TrendingUp, UserRoundMinus, UserRoundPlus, Wallet, BookOpen, Box, Building, Calculator, ClipboardList, Clock, Barcode, Contact, Database, FileMinus, FileQuestion, Hash, LayoutDashboard, MonitorSmartphone, Package, PackageCheck, PackageX, FileText, ReceiptText, Ruler, Scale, ScrollText, Settings, ShieldCheck, ShoppingBag, SlidersHorizontal, Store, Tag, Tags, Truck, Undo2, Users, Shirt, LockKeyhole, TicketPercent, ShoppingBasket } from 'lucide-react'
 import { useState, type ReactElement } from 'react'
 import { Navigate, Route, Routes } from 'react-router'
 import { Shell, type NavItem } from '../../components/Shell'
@@ -31,6 +31,7 @@ import { BalanceSheet, Ledger, OpenInvoices, ProfitLoss, SalesReport, TrialBalan
 import { Roles } from './Roles'
 import { ExpiryDates, ExpiryWarning } from './Expiry'
 import { SerialNumbers, SerialPage } from './SerialNumbers'
+import { NewPurchaseRequest, PurchaseRequestPage, PurchaseRequests, PurchaseRequestsWaiting } from './PurchaseRequests'
 import { NewStockRequest, RequestsWaiting, StockRequestPage, StockRequests } from './StockRequests'
 import { SalesReturns, Shifts, Stock } from './Sales'
 import { Deliveries, DeliveryPage, SalesDocumentPage, SalesDocuments } from './SalesDocuments'
@@ -74,6 +75,7 @@ function Dashboard() {
     <>
       <PageHeader title="Dashboard" subtitle={`${t('Welcome')}, ${me.name}`} />
       {can('inventory.transfer') && <RequestsWaiting />}
+      {(can('purchases.approve') || can('purchases.manage')) && <PurchaseRequestsWaiting />}
       {can('inventory.view') && <ExpiryWarning />}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {(can('sales.view') || can('sales.view_own')) && <Today />}
@@ -136,6 +138,7 @@ function Workspace({ name, companies }: { name: string; companies: Company[] }) 
       { to: '/shifts', label: 'Shifts', icon: Clock, show: can('sales.view'), element: <Shifts /> },
     ] },
     { label: 'Purchases', icon: ShoppingBag, pages: [
+      { to: '/purchase-requests', label: 'Purchase Requests', icon: ShoppingBasket, show: can('purchases.request') || can('purchases.view') || can('purchases.approve'), element: <PurchaseRequests />, create: can('purchases.request') && <NewPurchaseRequest />, detail: <PurchaseRequestPage /> },
       { to: '/purchase-orders', label: 'Purchase Orders', icon: ClipboardList, show: can('purchases.view'), element: <PurchaseOrders />, create: can('purchases.manage') && <NewPurchaseOrder />, detail: <PurchaseOrderPage /> },
       { to: '/goods-receipts', label: 'Goods Received', icon: PackageCheck, show: can('purchases.view'), element: <GoodsReceipts />, create: can('purchases.manage') && <StartFrom kind="receipt" />, detail: <GoodsReceiptPage /> },
       { to: '/purchases', label: 'Purchase Invoices', icon: ReceiptText, show: can('purchases.view'), element: <Purchases />, create: can('purchases.manage') && <NewPurchase />, detail: <PurchasePage /> },

@@ -17,7 +17,7 @@ return [
             'sales.discount.override', 'sales.refund.approve', 'receipts.print', 'registers.operate', 'sales.invoice', 'sales.receive_payment',
             'sales.quote', 'sales.deliver',
         ],
-        'purchases' => ['purchases.view', 'purchases.manage', 'purchases.approve', 'purchases.pay'],
+        'purchases' => ['purchases.request', 'purchases.view', 'purchases.manage', 'purchases.approve', 'purchases.pay'],
         'inventory' => ['inventory.view', 'inventory.adjust', 'inventory.adjust.approve', 'inventory.transfer'],
         'expenses' => ['expenses.view', 'expenses.manage'],
         'accounting' => ['accounting.view', 'accounting.manage', 'accounting.journal.post'],
@@ -31,7 +31,7 @@ return [
             'branches.view', 'employees.view', 'sales.view', 'sales.create', 'sales.hold', 'sales.payment.create',
             'sales.return', 'sales.discount.override', 'receipts.print', 'registers.operate', 'sales.invoice', 'sales.receive_payment',
             'sales.quote', 'sales.deliver', 'products.view',
-            'customers.view', 'customers.manage', 'inventory.view', 'inventory.transfer', 'expenses.view', 'expenses.manage', 'reports.branch.view',
+            'customers.view', 'customers.manage', 'inventory.view', 'inventory.transfer', 'purchases.request', 'expenses.view', 'expenses.manage', 'reports.branch.view',
         ],
         'Cashier' => [
             'sales.view_own', 'sales.create', 'sales.hold', 'sales.payment.create', 'receipts.print',
@@ -42,7 +42,7 @@ return [
             'reports.company.view', 'reports.export',
         ],
         'Inventory Manager' => [
-            'products.view', 'inventory.view', 'inventory.adjust', 'inventory.transfer', 'purchases.view',
+            'products.view', 'inventory.view', 'inventory.adjust', 'inventory.transfer', 'purchases.request', 'purchases.view',
             'purchases.manage', 'suppliers.view', 'sales.deliver',
         ],
         'Sales Executive' => ['sales.view', 'sales.create', 'sales.quote', 'sales.invoice', 'receipts.print', 'customers.view', 'customers.manage', 'products.view'],

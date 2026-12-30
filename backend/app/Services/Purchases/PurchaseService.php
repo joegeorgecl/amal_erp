@@ -35,7 +35,7 @@ class PurchaseService
     /** The largest difference with the paper invoice that counts as rounding. */
     private const MAX_ROUNDING = '1';
 
-    public function __construct(private StockService $stock, private DocumentLines $lines, private VoucherService $vouchers) {}
+    public function __construct(private StockService $stock, private DocumentLines $lines, private VoucherService $vouchers, private PurchaseRequestService $requests) {}
 
     public function saveOrder(User $user, Branch $branch, array $data, ?PurchaseOrder $order): PurchaseOrder
     {
@@ -64,12 +64,14 @@ class PurchaseService
                 $order->lines()->delete();
                 AuditLog::record('updated', $order, $before, $order->only('vendor_id', 'total'), $branch->company_id, $branch->id);
             } else {
-                $order = PurchaseOrder::create([...$this->lines->header($user, $branch, $data['uuid'], 'PO'), ...$values, 'status' => 'draft']);
+                $request = isset($data['purchase_request_id']) ? $this->requests->claim((int) $data['purchase_request_id'], $branch) : null;
+                $order = PurchaseOrder::create([...$this->lines->header($user, $branch, $data['uuid'], 'PO'), ...$values, 'status' => 'draft', 'purchase_request_id' => $request?->id]);
                 AuditLog::record('created', $order, null, $order->only('number', 'total'), $branch->company_id, $branch->id);
             }
             foreach ($lines as $i => $line) {
                 $order->lines()->create([...$this->lines->row($line), ...$bill['lines'][$i]]);
             }
+            $this->requests->refresh($order->purchase_request_id);
 
             return $order;
         });
@@ -91,6 +93,7 @@ class PurchaseService
             $status = ['approve' => 'approved', 'cancel' => 'cancelled', 'close' => 'closed'][$action];
             AuditLog::record($status, $order, ['status' => $order->status], ['status' => $status], $order->company_id, $order->branch_id);
             $order->update(['status' => $status, ...($action === 'approve' ? ['approved_by' => $user->id, 'approved_at' => now()] : [])]);
+            $this->requests->refresh($order->purchase_request_id);
 
             return $order;
         });
