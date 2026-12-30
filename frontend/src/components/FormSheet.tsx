@@ -26,15 +26,17 @@ type Props = {
   initial: Values
   submitLabel?: string
   onSubmit: (values: Values) => Promise<unknown>
+  /** Fills in other fields after one was changed. */
+  derive?: (name: string, values: Values) => Values
   onClose: () => void
   children?: (values: Values, set: (name: string, value: unknown) => void, errors: FieldErrors) => ReactNode
 }
 
 /** A side panel form. Mount it only while open, so it always starts from fresh values. */
-export function FormSheet({ title, description, fields, initial, submitLabel = 'Save', onSubmit, onClose, children }: Props) {
+export function FormSheet({ title, description, fields, initial, submitLabel = 'Save', onSubmit, derive, onClose, children }: Props) {
   const { t } = useI18n()
   const [values, setValues] = useState<Values>(initial)
-  const set = (name: string, value: unknown) => setValues((v) => ({ ...v, [name]: value }))
+  const set = (name: string, value: unknown) => setValues((v) => { const next = { ...v, [name]: value }; return derive ? derive(name, next) : next })
   const save = useMutation({ mutationFn: () => onSubmit(values), onSuccess: onClose })
   const error = save.error ? readError(save.error) : null
   const submit = (e: FormEvent) => { e.preventDefault(); save.mutate() }

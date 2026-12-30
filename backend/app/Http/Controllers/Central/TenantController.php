@@ -9,6 +9,7 @@ use App\Models\Tenant\User;
 use App\Services\Tenancy\PlanLimits;
 use App\Services\Tenancy\TenantProvisioner;
 use App\Support\ApiException;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -26,6 +27,17 @@ class TenantController extends Controller
             ->latest()->paginate(20);
 
         return response()->json($page->through(fn (Tenant $t) => $this->present($t)));
+    }
+
+    /** Whom to call: subscriptions that end soon or have ended. Cancelled customers are left alone. */
+    public function renewals(): JsonResponse
+    {
+        $due = Tenant::with('subscription.plan')->join('subscriptions', 'subscriptions.tenant_id', '=', 'tenants.id')->select('tenants.*')
+            ->whereIn('tenants.status', ['active', 'suspended'])->where('subscriptions.status', '!=', 'cancelled')
+            ->whereRaw("subscriptions.expires_at <= ?::timestamp + (CASE WHEN subscriptions.status = 'active' AND subscriptions.billing_cycle = 'annual' THEN 30 ELSE 7 END) * interval '1 day'", [now()->endOfDay()])
+            ->orderBy('subscriptions.expires_at')->limit(100)->get();
+
+        return response()->json(['data' => $due->map(fn (Tenant $t) => $this->present($t))]);
     }
 
     public function store(Request $request): JsonResponse
@@ -120,11 +132,12 @@ class TenantController extends Controller
             'plan_id' => 'required|integer|exists:plans,id',
             'billing_cycle' => 'required|in:monthly,annual',
             'status' => 'required|in:trial,active,cancelled',
-            'expires_at' => 'required|date',
+            'expires_at' => 'required|date_format:Y-m-d',
             'custom_max_companies' => 'nullable|integer|min:1',
             'custom_max_branches' => 'nullable|integer|min:1',
             'custom_max_users' => 'nullable|integer|min:1',
         ]);
+        $data['expires_at'] = CarbonImmutable::parse($data['expires_at'])->endOfDay(); // the last day counts
         $before = $tenant->subscription->only(array_keys($data));
         $tenant->subscription->update($data);
         ActivityLog::record('subscription.updated', $tenant->id, ['before' => $before, 'after' => $data]);
@@ -138,7 +151,7 @@ class TenantController extends Controller
         $sub = $tenant->subscription;
         $out = [
             ...$tenant->only('id', 'tenant_code', 'name', 'shop_id', 'status', 'contact_name', 'contact_email', 'contact_phone', 'created_at'),
-            'subscription' => $sub ? [...$sub->only('plan_id', 'billing_cycle', 'status', 'starts_at', 'expires_at', 'custom_max_companies', 'custom_max_branches', 'custom_max_users'), 'plan' => $sub->plan->name, 'usable' => $sub->isUsable()] : null,
+            'subscription' => $sub ? [...$sub->only('plan_id', 'billing_cycle', 'status', 'starts_at', 'expires_at', 'custom_max_companies', 'custom_max_branches', 'custom_max_users'), 'plan' => $sub->plan->name, ...$sub->standing()] : null,
         ];
         if ($detail) {
             $out['provisioning_logs'] = $tenant->provisioningLogs()->get(['operation', 'status', 'error_message', 'created_at']);

@@ -1,5 +1,5 @@
 import { ArrowLeft, Plus, Printer } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocation, useNavigate } from 'react-router'
 import { useI18n } from '../lib/i18n'
@@ -97,17 +97,35 @@ export function PrintAction({ label = 'Print', auto, children }: { label?: strin
     const timer = setTimeout(() => { navigate('.', { replace: true, state: null }); setPrinting(true) }, 200)
     return () => clearTimeout(timer)
   }, [asked, navigate])
-  useEffect(() => {
-    if (!printing) return
-    const done = () => setPrinting(false)
-    window.addEventListener('afterprint', done)
-    const timer = setTimeout(() => window.print(), 50)
-    return () => { clearTimeout(timer); window.removeEventListener('afterprint', done) }
-  }, [printing])
   return (
     <>
       <Button onClick={() => setPrinting(true)}><Printer size={16} /> {t(label)}</Button>
-      {printing && createPortal(<div className="print-area">{children}</div>, document.body)}
+      {printing && <Paper onDone={() => setPrinting(false)}>{children}</Paper>}
+    </>
+  )
+}
+
+/** Prints its children as soon as it is on screen. */
+function Paper({ onDone, children }: { onDone: () => void; children: ReactNode }) {
+  const done = useRef(onDone)
+  useEffect(() => { done.current = onDone })
+  useEffect(() => {
+    const finish = () => done.current()
+    window.addEventListener('afterprint', finish)
+    const timer = setTimeout(() => window.print(), 50)
+    return () => { clearTimeout(timer); window.removeEventListener('afterprint', finish) }
+  }, [])
+  return createPortal(<div className="print-area">{children}</div>, document.body)
+}
+
+/** A small print button for papers that do not belong to a branch. */
+export function PlainPrint({ disabled, children }: { disabled?: boolean; children: ReactNode }) {
+  const { t } = useI18n()
+  const [printing, setPrinting] = useState(false)
+  return (
+    <>
+      <Button variant="ghost" disabled={disabled} onClick={() => setPrinting(true)}><Printer size={16} /> {t('Print')}</Button>
+      {printing && <Paper onDone={() => setPrinting(false)}>{children}</Paper>}
     </>
   )
 }

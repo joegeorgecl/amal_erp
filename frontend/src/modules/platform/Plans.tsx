@@ -16,7 +16,7 @@ const fields: FieldDef[] = [
   { name: 'max_companies', label: 'Company limit', type: 'number', half: true, hint: 'Leave empty for unlimited' },
   { name: 'max_branches', label: 'Branch limit', type: 'number', half: true, hint: 'Leave empty for unlimited' },
   { name: 'max_users', label: 'User limit', type: 'number', half: true, hint: 'Leave empty for unlimited' },
-  { name: 'is_active', label: 'Active', type: 'switch', hint: 'Inactive plans cannot be given to new tenants' },
+  { name: 'is_active', label: 'Active', type: 'switch', hint: 'Inactive plans cannot be given to new customers' },
 ]
 
 export function Plans() {

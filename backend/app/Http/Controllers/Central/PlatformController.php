@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Central;
 use App\Http\Controllers\Controller;
 use App\Models\Central\ActivityLog;
 use App\Models\Central\Subscription;
+use App\Models\Central\SubscriptionPayment;
 use App\Models\Central\Tenant;
 use Illuminate\Http\JsonResponse;
 
@@ -30,7 +31,8 @@ class PlatformController extends Controller
             'trials' => Subscription::where('status', 'trial')->where('expires_at', '>', now())->count(),
             'expiring_soon' => Subscription::where('status', '!=', 'cancelled')->whereBetween('expires_at', [now(), now()->addDays(14)])->count(),
             'monthly_revenue' => $revenue,
-            'recent_tenants' => Tenant::latest()->limit(5)->get()->map->only('id', 'name', 'status', 'created_at'),
+            'received_this_month' => (object) SubscriptionPayment::whereNull('voided_at')->where('paid_on', '>=', now()->startOfMonth())->toBase()
+                ->selectRaw('currency, sum(amount) AS total')->groupBy('currency')->orderBy('currency')->pluck('total', 'currency')->all(),
         ]);
     }
 

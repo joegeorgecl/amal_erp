@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Central\PaymentController;
 use App\Http\Controllers\Central\PlanController;
 use App\Http\Controllers\Central\PlatformAuthController;
 use App\Http\Controllers\Central\PlatformController;
@@ -28,6 +29,7 @@ use App\Http\Controllers\Tenant\SerialController;
 use App\Http\Controllers\Tenant\SpecialPriceController;
 use App\Http\Controllers\Tenant\StockController;
 use App\Http\Controllers\Tenant\StockRequestController;
+use App\Http\Controllers\Tenant\SubscriptionController;
 use App\Http\Controllers\Tenant\VoucherController;
 use App\Http\Middleware\EnsureAccountActive;
 use App\Http\Middleware\EnsureSubscriptionWritable;
@@ -48,6 +50,13 @@ Route::prefix('platform')->group(function () {
         Route::post('plans', [PlanController::class, 'store']);
         Route::put('plans/{id}', [PlanController::class, 'update'])->whereNumber('id');
 
+        Route::get('payments', [PaymentController::class, 'index']);
+        Route::post('payments/{id}/cancel', [PaymentController::class, 'cancel'])->whereNumber('id');
+        Route::post('tenants/{id}/payments', [PaymentController::class, 'store']);
+        Route::get('settings', [PaymentController::class, 'settings']);
+        Route::put('settings', [PaymentController::class, 'updateSettings']);
+        Route::get('renewals', [TenantController::class, 'renewals']);
+
         Route::get('tenants', [TenantController::class, 'index']);
         Route::post('tenants', [TenantController::class, 'store']);
         Route::get('tenants/{id}', [TenantController::class, 'show']);
@@ -67,6 +76,8 @@ Route::middleware(ResolveTenant::class)->group(function () {
     Route::middleware(['auth:sanctum', EnsureAccountActive::class, 'throttle:api'])->group(function () {
         Route::get('user', [AuthController::class, 'user']);
         Route::post('logout', [AuthController::class, 'logout']);
+
+        Route::get('subscription', [SubscriptionController::class, 'show']);
 
         Route::middleware(EnsureSubscriptionWritable::class)->group(function () {
             Route::get('companies', [CompanyController::class, 'index']);

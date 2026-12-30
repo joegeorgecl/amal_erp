@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { WifiOff, Inbox, ScanBarcode, ArrowLeftRight, BadgePercent, CalendarClock, BellRing, CalendarDays, Coins, Gauge, History, ShoppingCart, TriangleAlert, Banknote, BarChart3, CircleDollarSign, HandCoins, Landmark, NotebookPen, Percent, PieChart, Receipt as ReceiptIcon, TrendingUp, UserRoundMinus, UserRoundPlus, Wallet, BookOpen, Box, Building, Calculator, ClipboardList, Clock, Barcode, Contact, Database, FileMinus, FileQuestion, Hash, LayoutDashboard, MonitorSmartphone, Package, PackageCheck, PackageX, FileText, ReceiptText, Ruler, Scale, ScrollText, Settings, ShieldCheck, ShoppingBag, SlidersHorizontal, Store, Tag, Tags, Truck, Undo2, Users, Shirt, LockKeyhole, TicketPercent, ShoppingBasket } from 'lucide-react'
+import { CreditCard, WifiOff, Inbox, ScanBarcode, ArrowLeftRight, BadgePercent, CalendarClock, BellRing, CalendarDays, Coins, Gauge, History, ShoppingCart, TriangleAlert, Banknote, BarChart3, CircleDollarSign, HandCoins, Landmark, NotebookPen, Percent, PieChart, Receipt as ReceiptIcon, TrendingUp, UserRoundMinus, UserRoundPlus, Wallet, BookOpen, Box, Building, Calculator, ClipboardList, Clock, Barcode, Contact, Database, FileMinus, FileQuestion, Hash, LayoutDashboard, MonitorSmartphone, Package, PackageCheck, PackageX, FileText, ReceiptText, Ruler, Scale, ScrollText, Settings, ShieldCheck, ShoppingBag, SlidersHorizontal, Store, Tag, Tags, Truck, Undo2, Users, Shirt, LockKeyhole, TicketPercent, ShoppingBasket } from 'lucide-react'
 import { useState, type ReactElement } from 'react'
 import { Navigate, Route, Routes } from 'react-router'
 import { Shell, type NavItem } from '../../components/Shell'
@@ -45,6 +45,7 @@ import { ReturnPage, SalePage, SalesList } from './SalesInvoices'
 import { NewVoucher, VoucherPage, Vouchers } from './Vouchers'
 import { useSendBills } from '../pos/OfflineStatus'
 import { PosApp } from '../pos/PosApp'
+import { MyPlan, PlanBanner } from './MyPlan'
 import { OfflineBills, OfflineBillsWaiting } from './OfflineBills'
 
 function Count({ label, path }: { label: string; path: string }) {
@@ -216,10 +217,10 @@ function Workspace({ name, companies }: { name: string; companies: Company[] }) 
       { to: '/employees', label: 'Employees', icon: Users, show: can('employees.view'), element: <Employees /> },
       { to: '/roles', label: 'Roles & Permissions', icon: ShieldCheck, show: can('roles.view'), element: <Roles /> },
       { to: '/audit', label: 'Audit Log', icon: ScrollText, show: can('audit.view'), element: <AuditLog /> },
+      { to: '/my-plan', label: 'My Plan', icon: CreditCard, show: me.is_owner, element: <MyPlan /> },
     ] },
   ]
   const visible = groups.filter((g) => !counterOnly || g.label === 'Sales').map((g) => ({ ...g, children: g.pages.filter((p) => p.show) })).filter((g) => g.children.length)
-  const banner = !me.subscription.usable && <div className="mb-6"><ErrorNote message="The subscription has expired. You can view your data but not change it." /></div>
   const selector = companies.length > 1 && (
     <Select aria-label={t('Company')} className="!h-9 !w-56" value={company.id} onChange={(e) => choose(Number(e.target.value))}>
       {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -230,7 +231,7 @@ function Workspace({ name, companies }: { name: string; companies: Company[] }) 
       {/* The key resets page state, such as open forms, when the user switches company. */}
       <Routes key={company.id}>
         {canSell && <Route path="/pos" element={<PosApp home={counterOnly ? '/sales' : '/'} />} />}
-        <Route element={<Shell title={name} userName={me.name} logoutPath="logout" banner={banner} tools={selector} creates={visible.flatMap((g) => g.children).filter((p) => p.create)} nav={[...(counterOnly ? [] : [{ to: '/', label: 'Dashboard', icon: LayoutDashboard }]), ...(canSell ? [{ to: '/pos', label: 'POS', icon: MonitorSmartphone }] : []), ...visible]} />}>
+        <Route element={<Shell title={name} userName={me.name} logoutPath="logout" banner={<PlanBanner />} tools={selector} creates={visible.flatMap((g) => g.children).filter((p) => p.create)} nav={[...(counterOnly ? [] : [{ to: '/', label: 'Dashboard', icon: LayoutDashboard }]), ...(canSell ? [{ to: '/pos', label: 'POS', icon: MonitorSmartphone }] : []), ...visible]} />}>
           <Route index element={counterOnly ? <Navigate to="/pos" replace /> : <Dashboard />} />
           {visible.flatMap((g) => g.children).flatMap((p) => [
             <Route key={p.to} path={p.to} element={p.element} />,

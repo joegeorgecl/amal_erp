@@ -219,7 +219,7 @@ class TenantAccessTest extends TestCase
         $this->call_('POST', 'branches', ['company_id' => $company, 'code' => 'B', 'name' => 'B'], $owner)->assertCreated();
         $this->call_('PUT', "branches/$first", ['code' => 'A', 'name' => 'A', 'is_active' => true], $owner)->assertJsonPath('code', 'plan_limit');
 
-        $tenant->subscription->update(['expires_at' => now()->subDay()]);
+        $tenant->subscription->update(['expires_at' => now()->subDays(4)]); // after the extra days
         $this->call_('GET', 'branches', [], $owner)->assertOk();
         $this->call_('PUT', "branches/$first", ['code' => 'A', 'name' => 'Z'], $owner)->assertStatus(402);
     }

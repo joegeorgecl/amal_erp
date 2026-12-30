@@ -1,5 +1,11 @@
 export type Paginated<T> = { data: T[]; current_page: number; last_page: number; total: number }
 
+/** How a subscription stands today. "grace": it has ended, but the customer may still work until `works_until`. */
+export type Standing = { state: 'trial' | 'active' | 'grace' | 'expired' | 'cancelled'; usable: boolean; ends_on: string; works_until: string; days_left: number; remind: boolean }
+/** Who sells this software. */
+export type Seller = { business_name: string | null; address: string | null; phone: string | null; email: string | null; vat_number: string | null; payment_instructions: string | null }
+export type SubscriptionPayment = { id: number; number: string; plan: string; billing_cycle: string; amount: string; currency: string; method: string; reference: string | null; paid_on: string; period_from: string; period_to: string; cancelled: boolean }
+
 export type Me = {
   id: number
   business: string
@@ -9,7 +15,7 @@ export type Me = {
   is_owner: boolean
   permissions: string[]
   tenant_wide_permissions: string[]
-  subscription: { plan: string | null; status: string | null; expires_at: string | null; usable: boolean; limits: { companies: number | null; branches: number | null; users: number | null } | null }
+  subscription: Partial<Standing> & { plan: string | null; status: string | null; expires_at: string | null; usable: boolean; limits: { companies: number | null; branches: number | null; users: number | null } | null }
 }
 
 export type Company = {
@@ -114,7 +120,7 @@ export type Tenant = {
   contact_email: string
   contact_phone: string | null
   created_at: string
-  subscription: { plan_id: number; plan: string; billing_cycle: string; status: string; expires_at: string; usable: boolean } | null
+  subscription: (Standing & { plan_id: number; plan: string; billing_cycle: string; status: string; expires_at: string }) | null
   provisioning_logs?: { operation: string; status: string; error_message: string | null; created_at: string }[]
   usage?: { companies: number; branches: number; users: number } | null
   limits?: { companies: number | null; branches: number | null; users: number | null }

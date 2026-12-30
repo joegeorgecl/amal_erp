@@ -13,7 +13,13 @@ class EnsureSubscriptionWritable
 {
     public function handle(Request $request, Closure $next): Response
     {
-        if (! $request->isMethodSafe() && ! Subscription::where('tenant_id', tenant('id'))->first()?->isUsable()) {
+        if ($request->isMethodSafe()) {
+            return $next($request);
+        }
+        $sub = Subscription::where('tenant_id', tenant('id'))->first();
+        // A bill that was made without internet before the end is taken: the customer has paid and gone.
+        $madeAt = $request->is('api/v1/offline-bills') ? now()->subMilliseconds(max(0, $request->integer('sent_at') - $request->integer('sold_at'))) : now();
+        if (! $sub || $sub->status === 'cancelled' || $sub->worksUntil()->lt($madeAt)) {
             throw new ApiException('subscription_expired', 'The subscription has expired. You can view your data but not change it.', 402);
         }
 

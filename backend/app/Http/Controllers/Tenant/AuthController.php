@@ -79,7 +79,7 @@ class AuthController extends Controller
             'tenant_wide_permissions' => $user->is_owner
                 ? AccessControl::allPermissions()
                 : $user->assignments->whereNull('company_id')->flatMap(fn ($a) => $a->role->permissions())->unique()->sort()->values(),
-            'subscription' => ['plan' => $sub?->plan->name, 'status' => $sub?->status, 'expires_at' => $sub?->expires_at, 'usable' => (bool) $sub?->isUsable(), 'limits' => $sub?->limits()],
+            'subscription' => ['plan' => $sub?->plan->name, 'status' => $sub?->status, 'expires_at' => $sub?->expires_at, 'usable' => false, ...($sub?->standing() ?? []), 'limits' => $sub?->limits()],
         ]);
     }
 
