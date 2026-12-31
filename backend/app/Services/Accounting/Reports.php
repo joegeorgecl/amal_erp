@@ -91,6 +91,42 @@ class Reports
         return ['rows' => $rows, 'debit' => $sum->debit, 'credit' => $sum->credit, 'complete' => $sum->n <= self::LEDGER_LIMIT];
     }
 
+    /** Every cash and bank account: what was there, what came in, what went out, and what is left. */
+    public function money(string $from, string $to): array
+    {
+        $accounts = MoneyAccounts::all($this->company->id);
+        $sums = $this->lines()->whereIn('l.account_id', $accounts->pluck('id'))->where('e.entry_date', '<=', $to)->groupBy('l.account_id')
+            ->selectRaw('l.account_id, COALESCE(sum(l.debit - l.credit) FILTER (WHERE e.entry_date < ?), 0) AS opening, COALESCE(sum(l.debit) FILTER (WHERE e.entry_date >= ?), 0) AS came, COALESCE(sum(l.credit) FILTER (WHERE e.entry_date >= ?), 0) AS went', [$from, $from, $from])->get()->keyBy('account_id');
+        $rows = $accounts->map(function ($a) use ($sums) {
+            [$opening, $came, $went] = [$sums[$a->id]->opening ?? '0', $sums[$a->id]->came ?? '0', $sums[$a->id]->went ?? '0'];
+
+            return [...$a->only('id', 'code', 'name', 'name_ar'), 'opening' => bcadd($opening, '0', 3), 'came' => bcadd($came, '0', 3), 'went' => bcadd($went, '0', 3), 'closing' => bcadd($opening, bcsub($came, $went, 3), 3)];
+        });
+
+        return ['rows' => $rows, 'totals' => $this->sums($rows, ['opening', 'came', 'went', 'closing'])];
+    }
+
+    /** The same money by what it was for. Money that only moved between the shop's own accounts is not in here. A reversal belongs to what it reversed. */
+    public function moneyReasons(string $from, string $to): array
+    {
+        // Payments of customers and vendors are vouchers too, so the entry itself tells whose money it was.
+        $with = fn (string $party) => "EXISTS (SELECT 1 FROM journal_lines z WHERE z.journal_entry_id = e.id AND z.{$party}_id IS NOT NULL)";
+        $type = 'COALESCE(o.source_type, e.source_type)';
+        $reason = "CASE WHEN $type <> 'voucher' THEN $type WHEN {$with('customer')} THEN 'sale_payment' WHEN {$with('vendor')} THEN 'purchase_payment' ELSE 'voucher' END";
+        $entries = $this->lines()->whereIn('l.account_id', MoneyAccounts::all($this->company->id)->pluck('id'))->whereBetween('e.entry_date', [$from, $to])->leftJoin('journal_entries as o', 'o.id', 'e.reversal_of_id')
+            ->groupByRaw('e.id, o.source_type, e.source_type')->selectRaw("$reason AS reason, sum(l.debit - l.credit) AS net");
+        $rows = DB::query()->fromSub($entries, 'x')->where('net', '<>', 0)->groupBy('reason')->orderByRaw('sum(abs(net)) DESC, reason')
+            ->selectRaw('reason, COALESCE(sum(net) FILTER (WHERE net > 0), 0) AS came, COALESCE(-sum(net) FILTER (WHERE net < 0), 0) AS went, sum(net) AS change')->get()->map(fn ($r) => (array) $r);
+
+        return ['rows' => $rows, 'totals' => $this->sums($rows, ['came', 'went', 'change'])];
+    }
+
+    /** @param  list<string>  $columns */
+    private function sums(Collection $rows, array $columns): array
+    {
+        return array_combine($columns, array_map(fn (string $c) => $rows->reduce(fn (string $sum, array $r) => bcadd($sum, $r[$c], 3), '0.000'), $columns));
+    }
+
     /** Who owes the shop (customer) or whom the shop owes (vendor), today, by how late the invoices are. */
     public function openInvoices(string $kind): array
     {

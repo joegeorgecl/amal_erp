@@ -51,7 +51,7 @@ export function Employees() {
       <Table rows={data?.data} loading={isLoading} error={error ? readError(error).message : undefined} columns={[
         { header: 'Employee code', cell: (e) => <span className="font-mono">{e.employee_code}</span> },
         { header: 'Name', cell: (e) => <><p className="font-medium">{e.name}</p><p className="text-xs text-slate-500">{e.username}</p></> },
-        { header: 'Access', cell: (e) => e.is_owner ? <Badge tone="violet">{t('Owner')}</Badge> : <ul className="space-y-1">{e.assignments.map((a, i) => <li key={i}>{a.role} <span className="text-slate-500">· {place(a)}</span></li>)}</ul> },
+        { header: 'Access', cell: (e) => e.is_owner ? <Badge tone="blue">{t('Owner')}</Badge> : <ul className="space-y-1">{e.assignments.map((a, i) => <li key={i}>{a.role} <span className="text-slate-500">· {place(a)}</span></li>)}</ul> },
         { header: 'Status', cell: (e) => !e.is_active ? <Badge>{t('Inactive')}</Badge> : e.activated ? <Badge tone="green">{t('Active')}</Badge> : <Badge tone="amber">{t('Not activated')}</Badge> },
         { header: '', cell: (e) => e.can_manage && <div className="flex justify-end">
           {e.is_active && <Button variant="ghost" disabled={newLink.isPending} onClick={() => newLink.mutate(e.id)}>{t('Set-password link')}</Button>}

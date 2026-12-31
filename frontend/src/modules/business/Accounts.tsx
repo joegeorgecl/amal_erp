@@ -46,7 +46,7 @@ export function Accounts() {
         { header: 'Name', cell: (a) => <span style={{ paddingInlineStart: search ? 0 : a.depth * 20 }} className={a.is_group ? 'font-semibold' : ''}>{lang === 'ar' ? (a.name_ar ?? a.name) : a.name}</span> },
         { header: 'Type', cell: (a) => t(types.find((x) => x.value === a.type)!.label) },
         { header: 'Balance', cell: (a) => <span dir="ltr" className={a.is_group ? 'font-semibold' : ''}>{money(company.currency, a.total)}</span> },
-        { header: 'Status', cell: (a) => a.is_active ? (a.system_key ? <Badge tone="violet">{t('System')}</Badge> : <Badge tone="green">{t('Active')}</Badge>) : <Badge>{t('Inactive')}</Badge> },
+        { header: 'Status', cell: (a) => a.is_active ? (a.system_key ? <Badge tone="blue">{t('System')}</Badge> : <Badge tone="green">{t('Active')}</Badge>) : <Badge>{t('Inactive')}</Badge> },
         { header: '', cell: (a) => manage && <Button variant="ghost" onClick={() => setEditing(a)}>{t('Edit')}</Button> },
       ]} />
       {editing && <FormSheet title={editing === 'new' ? 'Add Account' : 'Edit Account'} onSubmit={save} onClose={() => setEditing(null)}

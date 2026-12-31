@@ -129,7 +129,7 @@ export function Stock() {
           { header: 'Name', cell: (r) => <><p className="font-medium">{r.name}</p>{r.name_ar && <p className="text-xs text-slate-500"><bdi>{r.name_ar}</bdi></p>}</> },
           { header: 'Quantity', cell: (r) => <span className="font-semibold">{r.quantity} <span className="font-normal text-slate-500">{r.unit}</span></span> },
           { header: 'Value at cost', cell: (r) => <span dir="ltr">{money(company.currency, r.value)}</span> },
-          { header: 'Status', cell: (r) => r.quantity <= 0 ? <Badge tone="red">{t('Out of stock')}</Badge> : r.quantity <= Number(r.reorder_level ?? 0) ? <Badge tone="amber">{t('Low')}</Badge> : !every && r.max_stock !== null && r.quantity > Number(r.max_stock) ? <Badge tone="violet">{t('Above the maximum')}</Badge> : <Badge tone="green">{t('In stock')}</Badge> },
+          { header: 'Status', cell: (r) => r.quantity <= 0 ? <Badge tone="red">{t('Out of stock')}</Badge> : r.quantity <= Number(r.reorder_level ?? 0) ? <Badge tone="amber">{t('Low')}</Badge> : !every && r.max_stock !== null && r.quantity > Number(r.max_stock) ? <Badge tone="blue">{t('Above the maximum')}</Badge> : <Badge tone="green">{t('In stock')}</Badge> },
           ...(every ? [] : [{ header: '', cell: (r: StockRow) => <div className="flex justify-end"><Button variant="ghost" onClick={() => setHistory(r)}>{t('History')}</Button>{me.permissions.includes('inventory.adjust') && <Button variant="ghost" onClick={() => (r.tracks_serials ? open('/adjustments/new') : setEditing(r))}>{t('Set quantity')}</Button>}</div> }]),
         ]} />
       {history && <History product={history} branch={branch} onClose={() => setHistory(null)} />}

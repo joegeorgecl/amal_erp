@@ -10,7 +10,7 @@ import { CustomerPayments, daysText, RecordPayment, Remind, StateBadge } from '.
 import { usePlans } from './Plans'
 
 export function StatusBadge({ status }: { status: string }) {
-  const tone = { active: 'green', suspended: 'amber', failed: 'red', deactivated: 'slate', provisioning: 'violet' } as const
+  const tone = { active: 'green', suspended: 'amber', failed: 'red', deactivated: 'slate', provisioning: 'blue' } as const
   return <Badge tone={tone[status as keyof typeof tone] ?? 'slate'}>{status}</Badge>
 }
 

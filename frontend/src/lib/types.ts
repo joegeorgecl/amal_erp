@@ -153,6 +153,7 @@ export type ProductUnit = {
   unit: { id: number; name: string; code: string }
 }
 export type Product = Master & {
+  photo: string | null
   sku: string
   type: string
   cost_price?: string

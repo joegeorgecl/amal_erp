@@ -2,16 +2,17 @@
 
 /* Change these to rebrand the whole application. */
 @theme {
-  --color-brand: #0d9488;
-  --color-brand-dark: #0f766e;
-  --color-brand-soft: #f0fdfa;
-  --color-brand-line: #ccfbf1;
+  --color-brand: #1d4ed8;
+  --color-brand-dark: #1e40af;
+  --color-brand-soft: #eef4ff;
+  --color-brand-line: #d6e4ff;
   /* Sidebar and page background. */
-  --color-side: #0f2e2e;
-  --color-side-hover: #1c4342;
-  --color-side-text: #cfe3e0;
-  --color-side-muted: #6fa39b;
-  --color-canvas: #f4f6f8;
+  --color-side: #101c36;
+  --color-side-hover: #1e2d50;
+  --color-side-text: #c3cee4;
+  --color-side-strong: #ffffff;
+  --color-side-muted: #8fa2c7;
+  --color-canvas: #f4f6fa;
   --font-sans: 'Segoe UI', 'Noto Sans', 'Noto Sans Arabic', Tahoma, system-ui, sans-serif;
 }
 

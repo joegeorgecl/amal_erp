@@ -3,10 +3,12 @@
 namespace Tests\Feature;
 
 use App\Models\Central\Tenant;
+use App\Models\Tenant\Company;
 use App\Models\Tenant\JournalEntry;
 use App\Models\Tenant\Role;
 use App\Models\Tenant\User;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
@@ -456,6 +458,76 @@ class PurchaseTest extends TestCase
             $this->expectException(QueryException::class);
             DB::table('purchases')->update(['total' => 0]);
         });
+    }
+
+    public function test_reports_of_transfers_awaited_orders_months_and_money(): void
+    {
+        $today = $this->t->run(fn () => Company::first()->today());
+        $url = fn (string $path) => "reports/$path&company_id=$this->company";
+        $period = 'from=2026-01-01&to='.max($today, '2026-12-31');
+        $second = $this->send('POST', 'branches', ['company_id' => $this->company, 'code' => 'B2', 'name' => 'Second'])->assertCreated()->json('id');
+        $purchase = $this->buy([[$this->piece, '48', '1']], '55.20', ['invoice_date' => '2026-11-15'])->assertCreated()->json('id');
+
+        // Transfers: three pieces got lost on the way, and one transfer was cancelled.
+        $move = fn (string $quantity) => $this->send('POST', 'stock-transfers', ['uuid' => (string) Str::uuid(), 'branch_id' => $this->branch, 'to_branch_id' => $second, 'lines' => [['product_unit_id' => $this->piece, 'quantity' => $quantity]]])->assertCreated();
+        $sent = $move('10');
+        $this->send('POST', "stock-transfers/{$sent->json('id')}/receive", ['lines' => [['id' => $sent->json('lines.0.id'), 'quantity' => '7']]])->assertOk();
+        $this->send('POST', "stock-transfers/{$move('5')->json('id')}/cancel")->assertOk();
+        $move('4');
+        $this->send('GET', $url("transfers?$period"))->assertOk()->assertJsonCount(2, 'rows')->assertJsonPath('totals.value', '14.000')
+            ->assertJsonPath('rows.0.status', 'sent')->assertJsonPath('rows.0.missing', null)->assertJsonPath('rows.1.received', '7.000')->assertJsonPath('rows.1.missing', '3.000');
+        $this->send('GET', $url("transfers?$period&status=cancelled"))->assertJsonCount(1, 'rows')->assertJsonPath('totals.value', '5.000');
+        $this->send('GET', $url("transfers?$period&branch_id=$second"))->assertJsonCount(2, 'rows');
+        $this->send('GET', $url('transfers?from=2026-01-01&to=2026-01-31'))->assertJsonCount(0, 'rows')->assertJsonPath('totals.value', '0');
+
+        // Orders: only what an approved order still misses.
+        $order = $this->order([[$this->carton, '3', '12.00']], '41.40', ['expected_date' => '2026-12-05'])->assertCreated();
+        $id = $order->json('id');
+        $this->send('GET', $url('awaited?'))->assertOk()->assertJsonCount(0, 'rows');
+        $this->send('POST', "purchase-orders/$id/status", ['action' => 'approve'])->assertOk();
+        $receive = fn (string $q) => $this->send('POST', "purchase-orders/$id/receipts", ['uuid' => (string) Str::uuid(), 'lines' => [['purchase_order_line_id' => $order->json('lines.0.id'), 'quantity' => $q]]])->assertCreated()->json('id');
+        $receive('1');
+        $late = max(0, (int) Carbon::parse('2026-12-05')->diffInDays(Carbon::parse($today), false));
+        $this->send('GET', $url('awaited?'))->assertJsonCount(1, 'rows')->assertJsonPath('rows.0.missing', '2.000')->assertJsonPath('rows.0.days_late', $late ?: null)->assertJsonPath('totals.value', '24.000');
+        $this->send('GET', $url("awaited?branch_id=$second"))->assertJsonCount(0, 'rows');
+        $rest = $receive('2');
+        $this->send('GET', $url('awaited?'))->assertJsonCount(0, 'rows');
+        $this->send('POST', "goods-receipts/$rest/cancel")->assertOk();
+        $this->send('GET', $url('awaited?'))->assertJsonCount(1, 'rows');
+
+        // Months: the same totals as the reports of sales and purchases.
+        $shift = $this->send('POST', 'pos/shift', ['branch_id' => $this->branch, 'opening_cash' => '0'])->assertCreated()->json('id');
+        $this->send('POST', 'sales', ['uuid' => (string) Str::uuid(), 'shift_id' => $shift, 'expected_total' => '11.50', 'payments' => [['method' => 'cash', 'amount' => '11.50']], 'lines' => [['product_unit_id' => $this->piece, 'quantity' => '10', 'discount' => '0']]])->assertCreated();
+        $months = $this->send('GET', $url("months?$period"))->assertOk()->json();
+        $this->assertSame(['2026-11', substr($today, 0, 7)], array_column($months['rows'], 'month'));
+        $this->assertEquals([48.0, 10.0, -38.0], [(float) $months['rows'][0]['purchases'], (float) $months['rows'][1]['sales'], (float) $months['totals']['difference']]);
+        foreach (['sales' => 'sales', 'purchases' => 'purchases'] as $column => $path) {
+            $this->assertEquals((float) $this->send('GET', $url("$path?$period&by=day"))->json('totals.net'), (float) $months['totals'][$column]);
+        }
+
+        // Money: what is left is the balance in the books. Moving money to the bank is not income.
+        $this->pay($purchase, '20')->assertCreated();
+        $accounts = $this->ids('accounts');
+        $this->send('POST', 'journal', ['uuid' => (string) Str::uuid(), 'company_id' => $this->company, 'branch_id' => $this->branch, 'entry_date' => $today, 'description' => 'To the bank', 'lines' => [
+            ['account_id' => $accounts['Bank'] ?? $accounts['Bank Account'], 'debit' => '5'], ['account_id' => $accounts['Cash on Hand'], 'credit' => '5']]])->assertCreated();
+        $money = $this->send('GET', $url("money?$period&by=account"))->assertOk()->json();
+        $balances = array_column($this->send('GET', "accounts?company_id=$this->company&all=1")->json('data'), 'balance', 'name');
+        foreach ($money['rows'] as $row) {
+            $this->assertEquals((float) $balances[$row['name']], (float) $row['closing'], $row['name']);
+        }
+        $this->assertEquals([16.5, 25.0, -8.5], [(float) $money['totals']['came'], (float) $money['totals']['went'], (float) $money['totals']['closing']]);
+        $reasons = $this->send('GET', $url("money?$period&by=reason"))->assertOk()->json();
+        $this->assertSame(['purchase_payment', 'sale'], array_column($reasons['rows'], 'reason'));
+        $this->assertEquals([11.5, 20.0, -8.5], array_map('floatval', array_values($reasons['totals'])));
+
+        $manager = $this->staff('bm', 'Branch Manager');
+        $clerk = $this->staff('stock', 'Inventory Manager');
+        foreach (["transfers?$period", 'awaited?', "months?$period", "money?$period&by=account"] as $path) {
+            $this->send('GET', $url($path), [], $manager)->assertForbidden();
+            $this->send('GET', $url("$path&branch_id=$second"), [], $manager)->assertForbidden();
+            $this->send('GET', $url("$path&branch_id=$this->branch"), [], $manager)->assertOk();
+            $this->send('GET', $url("$path&branch_id=$this->branch"), [], $clerk)->assertForbidden();
+        }
     }
 
     public function test_wrong_input_is_refused(): void

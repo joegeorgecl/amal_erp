@@ -14,6 +14,8 @@ class TradeReports
 
     public const PURCHASES_BY = ['day', 'product', 'category', 'vendor', 'branch'];
 
+    public const TRANSFERS = ['sent', 'received', 'cancelled'];
+
     public const ADJUSTMENTS = ['opening', 'count', 'damage'];
 
     /** Where the document number of a stock movement is found. */
@@ -42,6 +44,22 @@ class TradeReports
             'totals' => $query()->selectRaw($sums)->first()];
     }
 
+    /** The last seven days for the first page, with yesterday to compare. The same figures as the sales report. */
+    public function week(): array
+    {
+        $today = Carbon::parse($this->company->today());
+        $from = $today->copy()->subDays(6)->toDateString();
+        $query = fn () => $this->sold($from)->whereBetween('x.day', [$from, $today->toDateString()]);
+        $days = $query()->groupBy('x.day')->selectRaw('x.day::text AS day, count(DISTINCT x.bill) AS bills, sum(x.total) AS total, sum(x.net - x.cost) AS profit')->get()->keyBy('day');
+        $none = ['bills' => 0, 'total' => '0.000', 'profit' => '0.000'];
+
+        return [
+            'days' => collect(range(6, 0))->map(fn (int $ago) => $today->copy()->subDays($ago)->toDateString())->map(fn (string $day) => [...$none, ...(array) ($days[$day] ?? []), 'day' => $day]),
+            'best' => $query()->join('products as p', 'p.id', 'x.product_id')->whereNull('p.system_key')->leftJoinSub($this->baseUnits(), 'bu', 'bu.product_id', 'p.id')->groupByRaw('p.id, p.name, p.name_ar, bu.unit')
+                ->havingRaw('sum(x.quantity) > 0')->orderByRaw('sum(x.total) DESC, p.id')->limit(5)->selectRaw('p.id, p.name, p.name_ar, bu.unit, sum(x.quantity) AS quantity, sum(x.total) AS total')->get(),
+        ];
+    }
+
     /** The profit of every bill. A return or credit note has its own line on the day it was made, so the total is that of the sales report. */
     public function bills(string $from, string $to, bool $lowestFirst): array
     {
@@ -62,9 +80,62 @@ class TradeReports
             'day' => ['x.day::text', 'x.day::text', 'NULL::text'], 'product' => ['p.id', 'p.name', 'p.name_ar'], 'category' => ['g.id', 'g.name', 'g.name_ar'],
             'vendor' => ['v.id', 'v.name', 'v.name_ar'], 'branch' => ['b.id', 'b.name', 'b.name_ar'],
         ][$by];
+        $sums = 'count(DISTINCT x.bill) AS bills, sum(x.quantity) AS quantity, sum(x.net) AS net, sum(x.tax) AS tax, sum(x.total) AS total';
+        $query = fn () => $this->bought()->whereBetween('x.day', [$from, $to])->leftJoin('products as p', 'p.id', 'x.product_id')->leftJoin('categories as g', 'g.id', 'p.category_id')
+            ->join('vendors as v', 'v.id', 'x.vendor_id')->join('branches as b', 'b.id', 'x.branch_id');
+
+        return [...$this->list($query()->groupByRaw("$key, $name, $nameAr")->selectRaw("$key AS id, $name AS name, $nameAr AS name_ar, $sums")->orderByRaw($by === 'day' ? '1' : 'sum(x.net) DESC, 1')),
+            'totals' => $query()->selectRaw($sums)->first()];
+    }
+
+    /** Sales and purchases of every month, with the same figures as their own reports. A month without both is left out. */
+    public function months(string $from, string $to): array
+    {
+        $month = "to_char(x.day, 'YYYY-MM')";
+        $sums = fn (Builder $q, string $columns) => $q->whereBetween('x.day', [$from, $to])->groupByRaw($month)->selectRaw("$month AS month, $columns")->get()->keyBy('month');
+        $sold = $sums($this->sold(), 'sum(x.net) AS net, sum(x.cost) AS cost');
+        $bought = $sums($this->bought(), 'sum(x.net) AS net');
+        $rows = $sold->keys()->merge($bought->keys())->unique()->sort()->values()->map(function (string $m) use ($sold, $bought) {
+            [$sales, $cost, $purchases] = [$sold[$m]->net ?? '0.000', $sold[$m]->cost ?? '0.000', $bought[$m]->net ?? '0.000'];
+
+            return ['month' => $m, 'sales' => $sales, 'cost' => $cost, 'purchases' => $purchases, 'difference' => bcsub($sales, $purchases, 3)];
+        });
+
+        return ['rows' => $rows, 'totals' => collect(['sales', 'cost', 'purchases', 'difference'])->mapWithKeys(fn (string $k) => [$k => $rows->reduce(fn (string $sum, array $r) => bcadd($sum, $r[$k], 3), '0.000')])];
+    }
+
+    /** Every product that was sent to another branch. One branch sees what it sent and what was sent to it. Cancelled ones only when asked for. */
+    public function transfers(string $from, string $to, ?string $status): array
+    {
+        $day = $this->day('t.created_at');
+        $query = fn () => DB::table('stock_transfers as t')->where('t.company_id', $this->company->id)->when($this->branchId, fn ($q) => $q->where(fn ($q) => $q->where('t.branch_id', $this->branchId)->orWhere('t.to_branch_id', $this->branchId)))
+            ->when($status, fn ($q) => $q->where('t.status', $status), fn ($q) => $q->where('t.status', '<>', 'cancelled'))->whereRaw("$day BETWEEN ? AND ?", [$from, $to])->join('stock_transfer_lines as l', 'l.stock_transfer_id', 't.id');
+
+        return [...$this->list($query()->join('branches as b', 'b.id', 't.branch_id')->join('branches as c', 'c.id', 't.to_branch_id')->orderByDesc('t.id')->orderBy('l.id')
+            ->selectRaw("l.id, t.id AS document_id, t.number, $day AS day, t.status, b.name AS from_branch, c.name AS to_branch, l.name, l.name_ar, l.unit_name AS unit, l.quantity, l.received_quantity AS received, l.quantity - l.received_quantity AS missing, l.cost AS value")),
+            'totals' => $query()->selectRaw('COALESCE(sum(l.cost), 0) AS value')->first()];
+    }
+
+    /** What is still expected on approved purchase orders today. The latest promise comes last, orders without a date after that. */
+    public function awaited(): array
+    {
+        $received = DB::table('goods_receipt_lines as l')->join('goods_receipts as r', 'r.id', 'l.goods_receipt_id')->whereNull('r.cancelled_at')->groupBy('l.purchase_order_line_id')->selectRaw('l.purchase_order_line_id AS id, sum(l.quantity) AS quantity');
+        $query = fn () => $this->owned('purchase_orders as o', 'o')->where('o.status', 'approved')->join('purchase_order_lines as l', 'l.purchase_order_id', 'o.id')->leftJoinSub($received, 'r', 'r.id', 'l.id')->whereRaw('l.quantity > COALESCE(r.quantity, 0)');
+        $value = 'round(l.net * (l.quantity - COALESCE(r.quantity, 0)) / l.quantity, 3)';
+
+        return [...$this->list($query()->join('vendors as v', 'v.id', 'o.vendor_id')->join('branches as b', 'b.id', 'o.branch_id')->orderByRaw('o.expected_date NULLS LAST, o.id, l.id')
+            ->selectRaw("l.id, o.id AS document_id, o.number, o.order_date, o.expected_date, NULLIF(GREATEST(?::date - o.expected_date, 0), 0) AS days_late, v.name AS vendor, v.name_ar AS vendor_ar, b.name AS branch, l.name, l.name_ar, l.unit_name AS unit,
+                l.quantity AS ordered, COALESCE(r.quantity, 0) AS received, l.quantity - COALESCE(r.quantity, 0) AS missing, $value AS value", [$this->company->today()])),
+            'totals' => $query()->selectRaw("COALESCE(sum($value), 0) AS value")->first()];
+    }
+
+    /** Every bought line as `x`, and every line that went back with a minus. Charges and rounding are lines without a product. */
+    private function bought(): Builder
+    {
         $day = $this->day('r.created_at');
         $bill = 's.id AS bill, s.branch_id, s.vendor_id';
-        $parts = [
+
+        return DB::query()->fromSub($this->union([
             $this->owned('purchases as s', 's')->join('purchase_lines as l', 'l.purchase_id', 's.id')->selectRaw("s.invoice_date AS day, $bill, l.product_id, l.quantity * l.factor AS quantity, l.net, l.tax, l.total"),
             $this->owned('purchases as s', 's')->join('purchase_charges as l', 'l.purchase_id', 's.id')->selectRaw("s.invoice_date AS day, $bill, NULL::bigint AS product_id, 0::numeric AS quantity, l.net, l.tax, l.total"),
             $this->owned('purchases as s', 's')->where('s.rounding', '<>', 0)->selectRaw("s.invoice_date AS day, $bill, NULL::bigint AS product_id, 0::numeric AS quantity, 0::numeric AS net, 0::numeric AS tax, s.rounding AS total"),
@@ -72,13 +143,7 @@ class TradeReports
                 ->selectRaw("$day AS day, NULL::bigint AS bill, s.branch_id, s.vendor_id, l.product_id, -z.quantity * l.factor AS quantity, -z.net, -z.tax, -z.total"),
             $this->owned('purchases as s', 's')->join('purchase_returns as r', 'r.purchase_id', 's.id')->where('r.rounding', '<>', 0)
                 ->selectRaw("$day AS day, NULL::bigint AS bill, s.branch_id, s.vendor_id, NULL::bigint AS product_id, 0::numeric AS quantity, 0::numeric AS net, 0::numeric AS tax, -r.rounding AS total"),
-        ];
-        $sums = 'count(DISTINCT x.bill) AS bills, sum(x.quantity) AS quantity, sum(x.net) AS net, sum(x.tax) AS tax, sum(x.total) AS total';
-        $query = fn () => DB::query()->fromSub($this->union($parts), 'x')->whereBetween('x.day', [$from, $to])->leftJoin('products as p', 'p.id', 'x.product_id')->leftJoin('categories as g', 'g.id', 'p.category_id')
-            ->join('vendors as v', 'v.id', 'x.vendor_id')->join('branches as b', 'b.id', 'x.branch_id');
-
-        return [...$this->list($query()->groupByRaw("$key, $name, $nameAr")->selectRaw("$key AS id, $name AS name, $nameAr AS name_ar, $sums")->orderByRaw($by === 'day' ? '1' : 'sum(x.net) DESC, 1')),
-            'totals' => $query()->selectRaw($sums)->first()];
+        ]), 'x');
     }
 
     /** For every product: what there was, what came in, what went out, and what is left. */
@@ -165,19 +230,24 @@ class TradeReports
             'totals' => $query()->selectRaw('COALESCE(sum(m.value), 0) AS value')->first()];
     }
 
-    /** Every sold line as `x`, and every returned line with a minus. The rounding of a bill is a line without a product. */
-    private function sold(): Builder
+    /**
+     * Every sold line as `x`, and every returned line with a minus. The rounding of a bill is a line without a product.
+     * With `since`, older documents are not read at all, which keeps the first page quick in a shop with years of sales.
+     */
+    private function sold(?string $since = null): Builder
     {
+        // A day earlier, because the calendar day at the shop is not the one in UTC.
+        $after = fn (string $column) => fn (Builder $q) => $q->when($since, fn ($q) => $q->where($column, '>=', Carbon::parse($since)->subDay()));
         $who = 's.branch_id, COALESCE(s.salesperson_id, s.user_id) AS user_id, s.customer_id, l.product_id';
-        $sold = $this->owned('sales as s', 's')->join('sale_lines as l', 'l.sale_id', 's.id')
+        $sold = $this->owned('sales as s', 's')->join('sale_lines as l', 'l.sale_id', 's.id')->tap($after('s.sold_at'))
             ->selectRaw("CASE WHEN s.shift_id IS NULL THEN 'invoice' ELSE 'till' END AS kind, s.id AS document_id, s.number, {$this->day('s.sold_at')} AS day, s.id AS bill, $who, l.quantity * l.factor AS quantity, l.net, l.tax, l.total, l.cost");
-        $back = $this->owned('sales as s', 's')->join('sale_returns as r', 'r.sale_id', 's.id')->join('sale_return_lines as z', 'z.sale_return_id', 'r.id')->join('sale_lines as l', 'l.id', 'z.sale_line_id')
+        $back = $this->owned('sales as s', 's')->join('sale_returns as r', 'r.sale_id', 's.id')->join('sale_return_lines as z', 'z.sale_return_id', 'r.id')->join('sale_lines as l', 'l.id', 'z.sale_line_id')->tap($after('r.returned_at'))
             ->selectRaw("r.kind, r.id AS document_id, r.number, {$this->day('r.returned_at')} AS day, NULL::bigint AS bill, $who, -z.quantity * l.factor AS quantity, -z.net, -z.tax, -z.total, -z.cost");
 
         $who = 's.branch_id, COALESCE(s.salesperson_id, s.user_id) AS user_id, s.customer_id, NULL::bigint AS product_id, 0::numeric AS quantity, 0::numeric AS net, 0::numeric AS tax';
-        $rounded = $this->owned('sales as s', 's')->where('s.rounding', '<>', 0)
+        $rounded = $this->owned('sales as s', 's')->where('s.rounding', '<>', 0)->tap($after('s.sold_at'))
             ->selectRaw("CASE WHEN s.shift_id IS NULL THEN 'invoice' ELSE 'till' END AS kind, s.id AS document_id, s.number, {$this->day('s.sold_at')} AS day, s.id AS bill, $who, s.rounding AS total, 0::numeric AS cost");
-        $roundedBack = $this->owned('sales as s', 's')->join('sale_returns as r', 'r.sale_id', 's.id')->where('r.rounding', '<>', 0)
+        $roundedBack = $this->owned('sales as s', 's')->join('sale_returns as r', 'r.sale_id', 's.id')->where('r.rounding', '<>', 0)->tap($after('r.returned_at'))
             ->selectRaw("r.kind, r.id AS document_id, r.number, {$this->day('r.returned_at')} AS day, NULL::bigint AS bill, $who, -r.rounding AS total, 0::numeric AS cost");
 
         return DB::query()->fromSub($this->union([$sold, $back, $rounded, $roundedBack]), 'x');

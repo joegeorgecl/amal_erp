@@ -14,6 +14,7 @@ use App\Services\Access\AccessControl;
 use App\Services\Access\Scope;
 use App\Services\Companies\Sequence;
 use App\Services\Inventory\ProductImport;
+use App\Services\Inventory\ProductPhotos;
 use App\Services\Inventory\ProductWriter;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -53,6 +54,11 @@ class ProductController extends MasterController
             ...$this->names(),
             'sku' => ['nullable', 'string', 'max:50', $this->unique('sku', $companyId, $record)],
             'description' => 'nullable|string|max:2000',
+            'photo' => ['sometimes', 'nullable', 'string', 'max:410000', function ($attribute, $value, $fail) {
+                if (ProductPhotos::isNew($value) && ! ProductPhotos::read($value)) {
+                    $fail('This picture cannot be used. Choose a JPG, PNG or WebP picture.');
+                }
+            }],
             'type' => 'required|in:stock,service',
             'category_id' => ['required', 'integer', $this->ref('categories', $companyId)],
             'brand_id' => ['nullable', 'integer', $this->ref('brands', $companyId)],

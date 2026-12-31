@@ -17,6 +17,7 @@ use App\Http\Controllers\Tenant\Masters;
 use App\Http\Controllers\Tenant\OfflineBillController;
 use App\Http\Controllers\Tenant\PeriodController;
 use App\Http\Controllers\Tenant\PosController;
+use App\Http\Controllers\Tenant\ProductPhotoController;
 use App\Http\Controllers\Tenant\PurchaseController;
 use App\Http\Controllers\Tenant\PurchaseOrderController;
 use App\Http\Controllers\Tenant\PurchaseRequestController;
@@ -72,6 +73,7 @@ Route::prefix('platform')->group(function () {
 Route::middleware(ResolveTenant::class)->group(function () {
     Route::post('login', [AuthController::class, 'login'])->middleware('throttle:login');
     Route::post('activate', [AuthController::class, 'activate'])->middleware('throttle:10,1');
+    Route::get('photos/{shop}/{key}', [ProductPhotoController::class, 'show'])->where(['shop' => '[0-9]{1,9}', 'key' => '[a-z0-9]{32}']);
 
     Route::middleware(['auth:sanctum', EnsureAccountActive::class, 'throttle:api'])->group(function () {
         Route::get('user', [AuthController::class, 'user']);
@@ -127,6 +129,7 @@ Route::middleware(ResolveTenant::class)->group(function () {
             Route::post('pos/shift', [PosController::class, 'openShift']);
             Route::get('pos/catalog', [PosController::class, 'catalog']);
             Route::get('pos/customers', [PosController::class, 'customers']);
+            Route::post('pos/customers', [PosController::class, 'addCustomer']);
             Route::get('pos/held-bills', [PosController::class, 'held']);
             Route::post('pos/held-bills', [PosController::class, 'hold']);
             Route::post('pos/held-bills/{id}/resume', [PosController::class, 'resume'])->whereNumber('id');
@@ -254,8 +257,9 @@ Route::middleware(ResolveTenant::class)->group(function () {
             Route::post('periods/reopen', [PeriodController::class, 'reopen']);
             Route::get('cash-accounts', [JournalController::class, 'cashAccounts']);
             Route::get('reports/parties', [ReportController::class, 'parties']);
-            foreach (['profit-loss' => 'profitLoss', 'balance-sheet' => 'balanceSheet', 'trial-balance' => 'trialBalance', 'ledger' => 'ledger', 'open-invoices' => 'openInvoices', 'vat' => 'vat', 'day-book' => 'dayBook',
+            foreach (['dashboard' => 'dashboard', 'profit-loss' => 'profitLoss', 'balance-sheet' => 'balanceSheet', 'trial-balance' => 'trialBalance', 'ledger' => 'ledger', 'open-invoices' => 'openInvoices', 'vat' => 'vat', 'day-book' => 'dayBook',
                 'sales' => 'sales', 'bills' => 'bills', 'purchases' => 'purchases', 'stock-movement' => 'stockMovement', 'reorder' => 'reorder', 'speed' => 'speed', 'adjustments' => 'adjustments',
+                'transfers' => 'transfers', 'awaited' => 'awaited', 'months' => 'months', 'money' => 'money',
                 'vat-details' => 'vatDetails', 'expenses' => 'expenses', 'not-invoiced' => 'notInvoiced', 'offers' => 'offers', 'lists' => 'lists'] as $path => $action) {
                 Route::get("reports/$path", [ReportController::class, $action]);
             }

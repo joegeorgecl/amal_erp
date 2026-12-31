@@ -29,7 +29,7 @@ export function OrderBadge({ status, progress }: { status: string; progress?: Or
   const { t } = useI18n()
   if (status === 'approved' && progress === 'all') return <Badge tone="green">{t('Received')}</Badge>
   if (status === 'approved' && progress === 'part') return <Badge tone="amber">{t('Partly received')}</Badge>
-  const [tone, label] = ({ draft: ['slate', 'Draft'], approved: ['violet', 'Approved'], closed: ['green', 'Closed'], cancelled: ['red', 'Cancelled'] } as const)[status as 'draft'] ?? ['slate', status]
+  const [tone, label] = ({ draft: ['slate', 'Draft'], approved: ['blue', 'Approved'], closed: ['green', 'Closed'], cancelled: ['red', 'Cancelled'] } as const)[status as 'draft'] ?? ['slate', status]
   return <Badge tone={tone}>{t(label)}</Badge>
 }
 

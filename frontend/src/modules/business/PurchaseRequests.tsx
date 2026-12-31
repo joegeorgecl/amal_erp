@@ -16,7 +16,7 @@ import { Both, PrintSheet } from './PrintSheet'
 import { OrderBadge } from './PurchaseOrders'
 import { Records, when } from './Sales'
 
-const states = { open: ['Waiting for approval', 'amber'], approved: ['Approved', 'violet'], partly: ['Partly ordered', 'violet'], done: ['Fully ordered', 'green'], rejected: ['Rejected', 'red'], cancelled: ['Cancelled', 'red'], closed: ['Closed', 'slate'] } as const
+const states = { open: ['Waiting for approval', 'amber'], approved: ['Approved', 'blue'], partly: ['Partly ordered', 'blue'], done: ['Fully ordered', 'green'], rejected: ['Rejected', 'red'], cancelled: ['Cancelled', 'red'], closed: ['Closed', 'slate'] } as const
 type State = keyof typeof states
 type Row = { id: number; number: string; created_at: string; status: State; needed_by: string | null; lines_count: number; branch: string; user: string }
 type Line = { id: number; name: string; name_ar: string | null; unit_name: string; quantity: string; ordered: string; vendor: string | null }
@@ -131,7 +131,7 @@ export function PurchaseRequestsWaiting() {
   const { data } = useQuery({ queryKey: ['records', 'purchase-requests', params], queryFn: async () => (await api.get<Paginated<Row>>('purchase-requests', { params })).data })
   if (!data?.total) return null
   return (
-    <div role="status" className="mb-5 flex flex-wrap items-center gap-3 rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 text-sm text-violet-900">
+    <div role="status" className="mb-5 flex flex-wrap items-center gap-3 rounded-xl border border-brand-line bg-brand-soft px-4 py-3 text-sm text-brand-dark">
       <ShoppingBasket size={18} />
       <span className="font-semibold">{t('Purchase requests waiting for you')}: {data.total}</span>
       <Button className="ms-auto h-9!" onClick={() => open(data.total === 1 ? `/purchase-requests/${data.data[0].id}` : '/purchase-requests')}>{t('Show')}</Button>

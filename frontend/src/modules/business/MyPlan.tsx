@@ -12,7 +12,7 @@ import { date, Facts } from './documents'
 
 type Limits = { companies: number | null; branches: number | null; users: number | null }
 type PlanInfo = Standing & { shop_id: number; business: string; plan: string; billing_cycle: string; limits: Limits; usage: { companies: number; branches: number; users: number }; seller: Seller; payments: SubscriptionPayment[] }
-const states = { trial: ['Free trial', 'violet'], active: ['Active', 'green'], grace: ['Payment late', 'amber'], expired: ['Ended', 'red'], cancelled: ['Cancelled', 'slate'] } as const
+const states = { trial: ['Free trial', 'blue'], active: ['Active', 'green'], grace: ['Payment late', 'amber'], expired: ['Ended', 'red'], cancelled: ['Cancelled', 'slate'] } as const
 
 /** On top of every page: for the owner when the plan ends soon, for everybody once nothing can be changed. */
 export function PlanBanner() {

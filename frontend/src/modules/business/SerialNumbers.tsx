@@ -9,7 +9,7 @@ import { useBranches, useCompany } from './data'
 import { date, Facts, today } from './documents'
 import { movementNames, Records, when } from './Sales'
 
-const statuses = { in_stock: ['green', 'In stock'], sold: ['violet', 'Sold'], transit: ['amber', 'On the way'], vendor: ['slate', 'Back to vendor'], lost: ['red', 'Damaged or lost'], unknown: ['slate', 'Not known'] } as const
+const statuses = { in_stock: ['green', 'In stock'], sold: ['blue', 'Sold'], transit: ['amber', 'On the way'], vendor: ['slate', 'Back to vendor'], lost: ['red', 'Damaged or lost'], unknown: ['slate', 'Not known'] } as const
 type Status = keyof typeof statuses
 type Serial = { id: number; number: string; status: Status; name: string; name_ar: string | null; sku: string; branch: string; moved_at: string; document: string | null; party: string | null }
 type Step = { id: number; type: string; created_at: string; branch: string; user: string | null; document: string | null; party: string | null }

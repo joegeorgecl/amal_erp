@@ -8,7 +8,7 @@ type Result = { tile: Tile; name: string; price: string }
 const most = 30
 
 /** Scan or type. The matches open below the box, so a shop with thousands of products never has to scroll through them. */
-export function ProductSearch({ ref, value, onChange, results, onEnter, onPick }: { ref: Ref<HTMLInputElement>; value: string; onChange: (v: string) => void; results: Result[]; onEnter: (typed: string, chosen?: Tile) => void; onPick: (t: Tile) => void }) {
+export function ProductSearch({ ref, value, loading, onChange, results, onEnter, onPick }: { ref: Ref<HTMLInputElement>; value: string; loading: boolean; onChange: (v: string) => void; results: Result[]; onEnter: (typed: string, chosen?: Tile) => void; onPick: (t: Tile) => void }) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const [row, setRow] = useState<number | null>(null)
@@ -40,7 +40,7 @@ export function ProductSearch({ ref, value, onChange, results, onEnter, onPick }
               </li>
             )
           })}
-          {!list.length && <li className="px-4 py-3 text-sm text-slate-500">{t('No product matches.')}</li>}
+          {!list.length && <li className="px-4 py-3 text-sm text-slate-500">{t(loading ? 'The products are still loading. Try again in a moment.' : 'No product matches.')}</li>}
           {results.length > most && <li className="border-t border-slate-100 px-4 py-2 text-xs text-slate-500">{results.length - most} {t('more. Type more letters to find it.')}</li>}
         </ul>
       )}

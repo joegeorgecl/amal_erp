@@ -25,7 +25,7 @@ type SaleRow = { id: number; number: string; sold_at: string; total: string; due
 function SaleBadge({ total, due, returned, overdue, goods_back = true }: { total: string; due: string; returned?: string | null; overdue?: boolean; goods_back?: boolean }) {
   const { t } = useI18n()
   if (goods_back && Number(returned) >= Number(total) && Number(total) > 0) return <Badge tone="amber">{t('Returned')}</Badge>
-  if (Number(due) > 0) return <Badge tone={overdue ? 'red' : 'violet'}>{t(overdue ? 'Overdue' : Number(due) < Number(total) ? 'Partly paid' : 'Not paid')}</Badge>
+  if (Number(due) > 0) return <Badge tone={overdue ? 'red' : 'blue'}>{t(overdue ? 'Overdue' : Number(due) < Number(total) ? 'Partly paid' : 'Not paid')}</Badge>
   return goods_back && Number(returned) ? <Badge tone="amber">{t('Partly returned')}</Badge> : <Badge tone="green">{t('Paid')}</Badge>
 }
 

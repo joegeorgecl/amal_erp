@@ -7,6 +7,7 @@ use App\Models\Tenant\Account;
 use App\Models\Tenant\Branch;
 use App\Models\Tenant\Company;
 use App\Models\Tenant\Customer;
+use App\Models\Tenant\JournalLine;
 use App\Models\Tenant\Product;
 use App\Models\Tenant\Vendor;
 use App\Services\Access\AccessControl;
@@ -25,6 +26,26 @@ class ReportController extends Controller
     private const PERIOD = ['from' => 'required|date_format:Y-m-d', 'to' => 'required|date_format:Y-m-d|after_or_equal:from'];
 
     public function __construct(private AccessControl $access) {}
+
+    /** The first page: how the last days went, and what needs attention. */
+    public function dashboard(Request $request): JsonResponse
+    {
+        [$company, $branch] = $this->scope($request);
+        $reports = new Reports($company, $branch);
+        $trade = new TradeReports($company, $branch);
+        $party = function (string $kind) use ($reports) {
+            $open = $reports->openInvoices($kind);
+            $late = $open['rows']->filter(fn ($r) => array_sum([$r['d30'], $r['d60'], $r['d90'], $r['older']]) > 0);
+
+            return ['balance' => $open['totals']['balance'], 'late' => $late->count()];
+        };
+
+        return response()->json([
+            ...$trade->week(), 'customers' => $party('customer'), 'vendors' => $party('vendor'), 'reorder' => count($trade->reorder()['rows']),
+            // Money in the bank belongs to the whole company, not to one branch.
+            'money' => $branch ? null : bcadd((string) JournalLine::whereIn('account_id', MoneyAccounts::all($company->id)->pluck('id'))->selectRaw('sum(debit - credit) AS balance')->value('balance'), '0', 3),
+        ]);
+    }
 
     public function profitLoss(Request $request): JsonResponse
     {
@@ -110,6 +131,33 @@ class ReportController extends Controller
         $d = $request->validate([...self::PERIOD, 'type' => ['nullable', Rule::in(TradeReports::ADJUSTMENTS)]]);
 
         return response()->json($this->trade($request)->adjustments($d['from'], $d['to'], $d['type'] ?? null));
+    }
+
+    public function transfers(Request $request): JsonResponse
+    {
+        $d = $request->validate([...self::PERIOD, 'status' => ['nullable', Rule::in(TradeReports::TRANSFERS)]]);
+
+        return response()->json($this->trade($request)->transfers($d['from'], $d['to'], $d['status'] ?? null));
+    }
+
+    public function awaited(Request $request): JsonResponse
+    {
+        return response()->json($this->trade($request)->awaited());
+    }
+
+    public function months(Request $request): JsonResponse
+    {
+        $d = $request->validate(self::PERIOD);
+
+        return response()->json($this->trade($request)->months($d['from'], $d['to']));
+    }
+
+    public function money(Request $request): JsonResponse
+    {
+        $d = $request->validate([...self::PERIOD, 'by' => 'required|in:account,reason']);
+        $reports = $this->reports($request);
+
+        return response()->json($d['by'] === 'account' ? $reports->money($d['from'], $d['to']) : $reports->moneyReasons($d['from'], $d['to']));
     }
 
     public function dayBook(Request $request): JsonResponse

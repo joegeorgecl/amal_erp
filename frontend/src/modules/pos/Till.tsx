@@ -1,7 +1,8 @@
-import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CircleCheck, Languages, LayoutGrid, Minus, Pause, Plus, ReceiptText, ScanBarcode, Trash2, User, X } from 'lucide-react'
+import { keepPreviousData, useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { CircleCheck, Languages, LayoutGrid, Minus, Pause, Plus, ReceiptText, ScanBarcode, Trash2, User, UserPlus, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
+import { Photo } from '../../components/Photo'
 import { Button, ErrorNote, Field, Input, Select, Sheet } from '../../components/ui'
 import { pieces, SerialFields, SerialList } from '../../components/Serials'
 import { api, readError, session } from '../../lib/api'
@@ -121,6 +122,7 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
     const starts = (p: PosProduct) => [p.name, p.name_ar, p.sku].some((v) => v?.toLowerCase().startsWith(query))
     return group([...hits.filter(starts), ...hits.filter((p) => !starts(p))], catalog.families)
   }, [catalog, search])
+  const photos = useMemo(() => shown.slice(0, limit).some((tile) => tile.products.some((p) => p.photo)), [shown, limit])
   const pick = (tile: Tile) => { if (tile.products.length > 1) setSizes(tile); else add(tile.products[0].units[0]) }
 
   // Not a barcode, but perhaps the serial number of one piece on the shelf.
@@ -146,6 +148,7 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
   const lookUp = (typed: string, chosen?: Tile) => {
     const code = typed.trim().toLowerCase()
     if (!code) return
+    if (!catalog) return setNotice(t('The products are still loading. Try again in a moment.'))
     const exact = [...units.values()].find(({ unit }) => unit.barcode?.toLowerCase() === code)?.unit ?? catalog?.products.find((x) => x.sku.toLowerCase() === code)?.units[0]
     if (exact) { add(exact); setSearch('') } else if (chosen) { pick(chosen); setSearch('') } else void findSerial(typed)
   }
@@ -221,7 +224,7 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
       <div inert={sending} className="flex min-h-0 flex-1 flex-col gap-3 px-3 pb-3 md:flex-row">
         <section className="flex min-h-[60vh] min-w-0 flex-1 flex-col gap-3 rounded-xl bg-white p-4 md:min-h-0">
           <div className="flex gap-2">
-            <ProductSearch ref={input} value={search} onChange={setSearch} onEnter={lookUp} onPick={(tile) => { pick(tile); setSearch(''); input.current?.focus() }}
+            <ProductSearch ref={input} loading={!catalog} value={search} onChange={setSearch} onEnter={lookUp} onPick={(tile) => { pick(tile); setSearch(''); input.current?.focus() }}
               results={found.map((tile) => ({ tile, name: name(tile.products.length > 1 ? tile.family! : tile.products[0]), price: tile.products.length > 1 ? `${tile.products.length} ${t('kinds')}` : amount(currency, price(tile.products[0].units[0])) }))} />
             <Button aria-pressed={tiles} onClick={() => { localStorage.setItem('till-products', tiles ? '0' : '1'); setTiles(!tiles) }} className={`h-12! ${tiles ? 'border-brand! bg-brand-soft! text-brand!' : ''}`}><LayoutGrid size={18} /> <span className="hidden lg:inline">{t('Products')}</span></Button>
           </div>
@@ -235,7 +238,7 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
                   ))}
                 </div>
                 <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-2 gap-2 overflow-y-auto xl:grid-cols-3">
-                  {shown.slice(0, limit).map((tile) => <ProductCard key={tile.key} tile={tile} name={name(tile.products.length > 1 ? tile.family! : tile.products[0])} price={(p) => amount(currency, price(p.units[0]))} was={(p) => was(p.units[0])} onAdd={() => pick(tile)} />)}
+                  {shown.slice(0, limit).map((tile) => <ProductCard key={tile.key} tile={tile} photos={photos} name={name(tile.products.length > 1 ? tile.family! : tile.products[0])} price={(p) => amount(currency, price(p.units[0]))} was={(p) => was(p.units[0])} onAdd={() => pick(tile)} />)}
                   {shown.length > limit && <Button className="col-span-full" onClick={() => setLimit(limit + 60)}>{t('Show more')} ({shown.length - limit})</Button>}
                   {catalog && !shown.length && <p className="col-span-full py-12 text-center text-sm text-slate-500">{t(catalog.products.length ? 'No product matches.' : 'No products yet. Add them under Masters.')}</p>}
                 </div>
@@ -244,7 +247,7 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
             <div className="@container min-h-0 min-w-0 flex-1 overflow-auto rounded-lg border border-slate-200">
               {rows.length > 0 ? (
                 <table className="w-full text-sm">
-                  <thead className="sticky top-0 z-10 bg-slate-50 text-xs text-slate-500">
+                  <thead className="sticky top-0 z-10 bg-side text-xs text-white">
                     <tr className="*:px-1.5 *:py-2.5 @2xl:*:px-2 *:font-semibold *:whitespace-nowrap">
                       <th className="text-start">{t('Product')}</th><th>{t('Quantity')}</th><th className="hidden text-end @2xl:table-cell">{t('Price')}</th>
                       {shift.can.discount && <th className="text-end">{t('Discount')}</th>}<th className="hidden text-end @3xl:table-cell">{t('Tax')}</th><th className="text-end">{t('Total')}</th><th />
@@ -254,10 +257,10 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
                     {rows.map(({ line, index, product, unit }, i) => {
                       const wanted = rows.filter((r) => r.product.id === product.id).reduce((s, r) => s + Number(r.line.quantity) * r.unit.factor, 0)
                       return (
-                        <tr key={line.unit} ref={i === rows.length - 1 ? last : undefined} className="border-t border-slate-100 align-middle *:px-1.5 *:py-1.5 @2xl:*:px-2">
-                          <td className="min-w-24">
-                            <p className="font-medium">{name(product)}</p>
-                            {was(unit) && <p className="text-xs text-rose-700">{t('Special price')} <s dir="ltr" className="text-slate-400">{was(unit)}</s></p>}
+                        <tr key={line.unit} ref={i === rows.length - 1 ? last : undefined} className={`border-b-2 border-white align-middle transition-colors *:px-1.5 *:py-2 @2xl:*:px-2 ${i === rows.length - 1 ? 'bg-brand-line' : 'bg-brand-soft'}`}>
+                          <td className={`min-w-24 border-s-4 ${i === rows.length - 1 ? 'border-brand' : 'border-brand/25'}`}>
+                            <p className="font-semibold text-slate-900">{name(product)}</p>
+                            {was(unit) && <p className="text-xs text-rose-700">{t('Special price')} <s dir="ltr" className="text-slate-600">{was(unit)}</s></p>}
                             <SerialList serials={line.serials} />
                             {product.stock !== null && wanted > product.stock && <p className="text-xs font-medium text-red-600">{t('In stock')}: {product.stock} {name(product.units[0])}</p>}
                             {totals.valid && cheap[i] !== null && <p role="alert" className="text-xs text-red-600">{t('Lowest price')} <span dir="ltr">{amount(currency, cheap[i])}</span></p>}
@@ -265,20 +268,20 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
                           <td>
                             <div className="flex items-center justify-center gap-1">
                               {product.tracks_serials ? <><Button aria-label={t('Serial numbers')} title={t('Serial numbers')} className={`h-9! px-2! ${numbered(rows[i]) ? '' : 'border-red-300! text-red-600!'}`} onClick={() => setNumbering(unit)}><ScanBarcode size={16} /></Button><span className="px-1 whitespace-nowrap text-slate-600">{plain(line.quantity)} {name(unit)}</span></> : <>
-                                <button type="button" aria-label={t('Less')} onClick={() => step(index, -1000n)} className="rounded-md border border-slate-200 p-2 hover:bg-slate-50"><Minus size={14} /></button>
+                                <button type="button" aria-label={t('Less')} onClick={() => step(index, -1000n)} className="rounded-md border border-slate-200 bg-white p-2 text-brand hover:border-brand"><Minus size={14} /></button>
                                 <Input aria-label={t('Quantity')} inputMode="decimal" value={line.quantity} onFocus={(e) => e.target.select()} onChange={(e) => /^\d{0,6}(\.\d{0,3})?$/.test(e.target.value) && (unit.decimals || !e.target.value.includes('.')) && change(index, { quantity: e.target.value })} className="h-9! w-14! px-1! text-center" />
-                                <button type="button" aria-label={t('More')} onClick={() => step(index, 1000n)} className="rounded-md border border-slate-200 p-2 hover:bg-slate-50"><Plus size={14} /></button>
+                                <button type="button" aria-label={t('More')} onClick={() => step(index, 1000n)} className="rounded-md border border-slate-200 bg-white p-2 text-brand hover:border-brand"><Plus size={14} /></button>
                                 {product.units.length > 1
                                   ? <Select aria-label={t('Units')} value={unit.id} onChange={(e) => change(index, { unit: Number(e.target.value) })} className="h-9! w-20! px-1! @2xl:w-24!">{product.units.filter((u) => u.id === unit.id || !cart.lines.some((l) => l.unit === u.id)).map((u) => <option key={u.id} value={u.id}>{name(u)}</option>)}</Select>
-                                  : <span className="max-w-24 truncate px-1 text-slate-500 @2xl:w-24">{name(unit)}</span>}
+                                  : <span className="max-w-24 truncate px-1 text-slate-600 @2xl:w-24">{name(unit)}</span>}
                               </>}
                             </div>
                           </td>
                           <td dir="ltr" className={`hidden text-end whitespace-nowrap @2xl:table-cell ${was(unit) ? 'text-rose-700' : ''}`}>{amount(currency, price(unit))}</td>
                           {shift.can.discount && <td className="text-end"><Input aria-label={t('Discount')} placeholder="5 / 10%" value={line.discount} onChange={(e) => /^\d{0,9}(\.\d{0,3})?%?$/.test(e.target.value) && change(index, { discount: e.target.value })} className="h-9! w-18! px-2! text-end" /></td>}
-                          <td dir="ltr" className="hidden text-end whitespace-nowrap text-slate-500 @3xl:table-cell">{money(totals.lines[i].tax)}</td>
-                          <td dir="ltr" className="text-end font-semibold whitespace-nowrap">{money(totals.lines[i].gross - scale(calcLines[i].discount, places))}</td>
-                          <td className="w-8"><button type="button" aria-label={t('Delete')} onClick={() => setCart((c) => ({ ...c, lines: c.lines.filter((_, j) => j !== index) }))} className="rounded p-2 text-red-600 hover:bg-red-50"><Trash2 size={14} /></button></td>
+                          <td dir="ltr" className="hidden text-end whitespace-nowrap text-slate-600 @3xl:table-cell">{money(totals.lines[i].tax)}</td>
+                          <td dir="ltr" className="text-end font-bold whitespace-nowrap text-brand-dark">{money(totals.lines[i].gross - scale(calcLines[i].discount, places))}</td>
+                          <td className="w-8"><button type="button" aria-label={t('Delete')} onClick={() => setCart((c) => ({ ...c, lines: c.lines.filter((_, j) => j !== index) }))} className="rounded p-2 text-red-600 hover:bg-white"><Trash2 size={14} /></button></td>
                         </tr>
                       )
                     })}
@@ -328,7 +331,7 @@ export function Till({ shift, home, onClosed }: { shift: Shift; home: string; on
         </section>
       </div>
 
-      {dialog === 'customer' && <CustomerPicker onClose={() => setDialog(null)} onPick={(c) => { setCart((x) => ({ ...x, customer: c.id === catalog?.walk_in.id ? null : c })); setDialog(null) }} />}
+      {dialog === 'customer' && <CustomerPicker onClose={() => setDialog(null)} onPick={(c) => { setCart((x) => ({ ...x, customer: c.id === catalog?.walk_in.id ? null : c })); setDialog(null); setTimeout(() => input.current?.focus()) }} />}
       {dialog === 'hold' && <HoldBill cart={cart} onClose={() => setDialog(null)} onHeld={() => { clear(); setDialog(null) }} />}
       {dialog === 'held' && <HeldBills blocked={rows.length > 0} onClose={() => setDialog(null)} onResume={(c) => { setCart(c); setPayments(unpaid); setDialog(null) }} />}
       {dialog === 'close' && <CloseShift shift={shift} unfinished={rows.length > 0 || !!pending} unsent={bills.some((b) => b.payload.shift_id === shift.id && !b.problem)} onClose={() => setDialog(null)} onClosed={(s) => { localStorage.removeItem(store); onClosed(s) }} />}
@@ -367,7 +370,8 @@ function group(products: PosProduct[], all: PosFamily[]): Tile[] {
   return [...tiles.values()]
 }
 export type Tile = { key: string; family?: PosFamily; products: PosProduct[] }
-function ProductCard({ tile, name, price: priceOf, was: wasOf, onAdd }: { tile: Tile; name: string; price: (p: PosProduct) => string; was: (p: PosProduct) => string | null; onAdd: () => void }) {
+/** Once one of the products in the list has a photo, all of them keep room for one, so the rows stay straight. */
+function ProductCard({ tile, photos, name, price: priceOf, was: wasOf, onAdd }: { tile: Tile; photos: boolean; name: string; price: (p: PosProduct) => string; was: (p: PosProduct) => string | null; onAdd: () => void }) {
   const { t } = useI18n()
   const many = tile.products.length > 1
   const cheapest = tile.products.reduce((a, b) => (Number(lowest(b.units[0].price, b.units[0].special_price)) < Number(lowest(a.units[0].price, a.units[0].special_price)) ? b : a))
@@ -378,7 +382,8 @@ function ProductCard({ tile, name, price: priceOf, was: wasOf, onAdd }: { tile: 
   const stock = counts.length ? Math.round(counts.reduce((a, b) => a + b, 0) * 1000) / 1000 : null
   const out = counts.length > 0 && counts.every((n) => n <= 0)
   return (
-    <button type="button" onClick={onAdd} className="flex h-24 flex-col justify-between rounded-lg border border-slate-200 p-3 text-start hover:border-brand hover:bg-brand-soft focus-visible:ring-2 focus-visible:ring-brand/50 focus-visible:outline-none">
+    <button type="button" onClick={onAdd} className={`flex flex-col justify-between gap-2 rounded-lg border border-slate-200 p-3 text-start hover:border-brand hover:bg-brand-soft focus-visible:ring-2 focus-visible:ring-brand/50 focus-visible:outline-none ${photos ? '' : 'h-24'}`}>
+      {photos && <Photo photo={tile.products.find((p) => p.photo)?.photo} className="h-20 w-full rounded-md" />}
       <span className="flex w-full items-start justify-between gap-1"><span className="line-clamp-2 text-sm font-medium">{name}</span>{many && <span className="shrink-0 rounded bg-brand-soft px-1.5 text-xs text-brand">{tile.products.length} {t('kinds')}</span>}</span>
       <span className="flex w-full items-baseline justify-between gap-1"><span className="font-bold text-brand">{from && <span className="text-xs font-normal">{t('from')} </span>}<bdi dir="ltr" className={was ? 'text-rose-700' : ''}>{price}{was && <s className="ms-1 text-xs font-normal text-slate-400">{was}</s>}</bdi></span>{stock !== null && <span className={`text-xs ${out ? 'font-medium text-red-600' : 'text-slate-500'}`}>{out ? t('Out of stock') : stock}</span>}</span>
     </button>
@@ -386,24 +391,58 @@ function ProductCard({ tile, name, price: priceOf, was: wasOf, onAdd }: { tile: 
 }
 
 const everybody = () => kept('customers', async () => (await api.get<{ data: PosCustomer[] }>('pos/customers', { params: { all: 1 }, timeout: 30_000 })).data.data)
+const digits = (v?: string | null) => (v ?? '').replace(/\D/g, '').replace(/^0+/, '')
+/** The same mobile number with or without spaces and country code, as the server compares them. */
+const sameMobile = (a: string, b: string) => Math.min(a.length, b.length) >= 7 && (a.endsWith(b) || b.endsWith(a))
 const matching = (all: PosCustomer[], search: string) => {
   const text = search.trim().toLowerCase()
-  return all.filter((c) => [c.name, c.name_ar, c.mobile, c.code].some((v) => v?.toLowerCase().includes(text))).slice(0, 20)
+  return all.filter((c) => [c.name, c.name_ar, c.mobile, c.code].some((v) => v?.toLowerCase().includes(text)) || sameMobile(digits(c.mobile), digits(text))).slice(0, 20)
 }
 
 function CustomerPicker({ onPick, onClose }: { onPick: (c: PosCustomer) => void; onClose: () => void }) {
   const { t } = useI18n()
   const [search, setSearch] = useState('')
+  const [adding, setAdding] = useState(false)
   const { offline } = useOffline()
-  const { data, error } = useQuery({ queryKey: ['pos', 'customers', search, offline], queryFn: async () => (offline ? matching(await everybody(), search) : (await api.get<{ data: PosCustomer[] }>('pos/customers', { params: { search } })).data.data) })
+  const { data, error, isPlaceholderData } = useQuery({ queryKey: ['pos', 'customers', search, offline], placeholderData: keepPreviousData, queryFn: async () => (offline ? matching(await everybody(), search) : (await api.get<{ data: PosCustomer[] }>('pos/customers', { params: { search } })).data.data) })
+  if (adding) return <NewCustomer typed={search.trim()} onBack={() => setAdding(false)} onClose={onClose} onSaved={onPick} />
+  // Enter takes the only match. Nobody found means somebody new.
+  const enter = () => { if (!search.trim() || !data || isPlaceholderData) return; if (data.length === 1) onPick(data[0]); else if (!data.length && !offline) setAdding(true) }
   return (
     <Sheet open onClose={onClose} title="Choose customer">
-      <Input autoFocus placeholder={t('Name, mobile or code')} value={search} onChange={(e) => setSearch(e.target.value)} />
+      <div className="flex gap-2">
+        <Input autoFocus aria-label={t('Name, mobile or code')} placeholder={t('Name, mobile or code')} value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); enter() } }} />
+        <Button disabled={offline} onClick={() => setAdding(true)}><UserPlus size={16} /> {t('New customer')}</Button>
+      </div>
+      {offline && <p className="text-sm text-amber-800">{t('New customers can only be added with internet.')}</p>}
       <ErrorNote message={error ? readError(error).message : undefined} />
       <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
         {data?.map((c) => <li key={c.id}><button type="button" onClick={() => onPick(c)} className="flex w-full items-center justify-between px-4 py-3 text-start text-sm hover:bg-brand-soft"><span><span className="font-medium">{c.name}</span>{c.name_ar && <span className="ms-2 text-slate-500"><bdi>{c.name_ar}</bdi></span>}</span><span dir="ltr" className="text-slate-500">{c.mobile}</span></button></li>)}
-        {data && !data.length && <li className="p-6 text-center text-sm text-slate-500">{t('Nothing here yet.')}</li>}
+        {data && !data.length && <li className="space-y-3 p-6 text-center text-sm text-slate-500"><p>{t('Nobody found.')}</p>{!offline && <Button variant="primary" onClick={() => setAdding(true)}><UserPlus size={16} /> {t('Add as new customer')}</Button>}</li>}
       </ul>
+    </Sheet>
+  )
+}
+
+/** What was typed in the search becomes the mobile or the name. Everything else about a customer is entered under Masters. */
+function NewCustomer({ typed, onSaved, onBack, onClose }: { typed: string; onSaved: (c: PosCustomer) => void; onBack: () => void; onClose: () => void }) {
+  const { t } = useI18n()
+  const client = useQueryClient()
+  const number = /^\+?[\d\s()-]+$/.test(typed)
+  const [mobile, setMobile] = useState(number ? typed : '')
+  const [name, setName] = useState(number ? '' : typed)
+  const save = useMutation({
+    mutationFn: async () => (await api.post<PosCustomer>('pos/customers', { mobile: mobile.trim(), name: name.trim() })).data,
+    onSuccess: (c) => { void client.invalidateQueries({ queryKey: ['pos', 'everybody'] }); void client.invalidateQueries({ queryKey: ['pos', 'customers'] }); onSaved(c) },
+  })
+  const error = save.error ? readError(save.error) : undefined
+  return (
+    <Sheet open onClose={onClose} title="New customer" footer={<><Button onClick={onBack}>{t('Back')}</Button><Button variant="primary" type="submit" form="new-customer" disabled={save.isPending}>{t('Save and use')}</Button></>}>
+      <form id="new-customer" onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate() }} className="space-y-4">
+        <ErrorNote message={error && !Object.keys(error.fields).length ? error.message : undefined} />
+        <Field label="Mobile" required error={error?.fields.mobile}>{(id) => <Input id={id} type="tel" dir="ltr" required autoFocus={!number} maxLength={30} value={mobile} onChange={(e) => setMobile(e.target.value)} />}</Field>
+        <Field label="Name" required error={error?.fields.name}>{(id) => <Input id={id} required autoFocus={number} maxLength={150} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
+      </form>
     </Sheet>
   )
 }

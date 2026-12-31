@@ -12,7 +12,7 @@ import { useAll, useBranches, useCompany } from './data'
 import { date, today } from './documents'
 import { Records } from './Sales'
 
-const states = { running: ['Running now', 'green'], upcoming: ['Not started yet', 'violet'], ended: ['Ended', 'slate'], stopped: ['Stopped', 'red'] } as const
+const states = { running: ['Running now', 'green'], upcoming: ['Not started yet', 'blue'], ended: ['Ended', 'slate'], stopped: ['Stopped', 'red'] } as const
 type State = keyof typeof states
 type Row = { id: number; name: string; starts_on: string; ends_on: string; lines_count: number; branch: string | null; user: string; status: State }
 type Unit = { product_unit_id: number; product_id: number; name: string; name_ar: string | null; sku: string; unit: string; usual: string; min_price: string | null; barcode: string | null }

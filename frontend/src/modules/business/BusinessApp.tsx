@@ -3,18 +3,19 @@ import { CreditCard, WifiOff, Inbox, ScanBarcode, ArrowLeftRight, BadgePercent, 
 import { useState, type ReactElement } from 'react'
 import { Navigate, Route, Routes } from 'react-router'
 import { Shell, type NavItem } from '../../components/Shell'
-import { Button, ErrorNote, PageHeader, Select } from '../../components/ui'
+import { Button, ErrorNote, Select } from '../../components/ui'
 import { api, readError, session } from '../../lib/api'
-import { money } from '../../lib/countries'
 import { useI18n } from '../../lib/i18n'
 import { kept } from '../../lib/offline'
-import type { Company, Me, Paginated } from '../../lib/types'
+import type { Company, Me } from '../../lib/types'
 import { Accounts } from './Accounts'
 import { MonthClosing } from './MonthClosing'
+import { AllReports, BackToGroup, reportMenu } from './AllReports'
 import { AuditLog } from './AuditLog'
 import { Branches } from './Branches'
 import { Companies, CompanyProfile } from './Companies'
-import { CompanyContext, MeContext, useBranches, useCompanies, useCompany, useMe } from './data'
+import { CompanyContext, MeContext, useCompanies, useMe } from './data'
+import { Dashboard } from './Dashboard'
 import { DocumentNumbers } from './DocumentNumbers'
 import { Employees } from './Employees'
 import { ExpensePage, Expenses, NewExpense } from './Expenses'
@@ -30,68 +31,24 @@ import { GoodsReceiptPage, GoodsReceipts, NewPurchaseOrder, PurchaseOrderPage, P
 import { NewPurchase, PurchasePage, PurchaseReturns, Purchases } from './Purchases'
 import { BalanceSheet, Ledger, OpenInvoices, ProfitLoss, SalesReport, TrialBalance, VatReport } from './Reports'
 import { Roles } from './Roles'
-import { ExpiryDates, ExpiryWarning } from './Expiry'
+import { ExpiryDates } from './Expiry'
 import { SerialNumbers, SerialPage } from './SerialNumbers'
-import { NewPurchaseRequest, PurchaseRequestPage, PurchaseRequests, PurchaseRequestsWaiting } from './PurchaseRequests'
-import { NewStockRequest, RequestsWaiting, StockRequestPage, StockRequests } from './StockRequests'
+import { NewPurchaseRequest, PurchaseRequestPage, PurchaseRequests } from './PurchaseRequests'
+import { NewStockRequest, StockRequestPage, StockRequests } from './StockRequests'
 import { SalesReturns, Shifts, Stock } from './Sales'
 import { Deliveries, DeliveryPage, SalesDocumentPage, SalesDocuments } from './SalesDocuments'
 import { SalesFormPage } from './SalesForm'
 import { SpecialPriceForm, SpecialPricePage, SpecialPrices } from './SpecialPrices'
 import { StartFrom } from './StartFrom'
 import { BalanceConfirmation, ExpenseReport, MasterLists, NotInvoiced, OfferResults, VatDetails } from './DocumentReports'
+import { AwaitedOrders, DaySummary, MoneySummary, PurchasesAndSales, TransferReport } from './MoreReports'
 import { BillProfit, CashBook, DamageReport, DayBook, FastSlow, PurchaseReport, Reorder, StockMovement } from './TradeReports'
 import { ReturnPage, SalePage, SalesList } from './SalesInvoices'
 import { NewVoucher, VoucherPage, Vouchers } from './Vouchers'
 import { useSendBills } from '../pos/OfflineStatus'
 import { PosApp } from '../pos/PosApp'
 import { MyPlan, PlanBanner } from './MyPlan'
-import { OfflineBills, OfflineBillsWaiting } from './OfflineBills'
-
-function Count({ label, path }: { label: string; path: string }) {
-  const { company } = useCompany()
-  const { data } = useQuery({ queryKey: ['master', company.id, path, 'count'], queryFn: async () => (await api.get<Paginated<unknown>>(path, { params: { company_id: company.id } })).data.total })
-  return <Card label={label} value={data ?? '–'} />
-}
-function Card({ label, value }: { label: string; value: string | number }) {
-  const { t } = useI18n()
-  return <div className="rounded-xl border border-slate-200 bg-white p-5 border-t-4 border-t-brand"><p className="text-sm text-slate-500">{t(label)}</p><p className="mt-2 text-2xl font-bold">{value}</p></div>
-}
-
-function Today() {
-  const { company } = useCompany()
-  const { data } = useQuery({ queryKey: ['records', 'summary', company.id], queryFn: async () => (await api.get<{ count: number; sales: string; returns: string }>('sales/summary', { params: { company_id: company.id } })).data })
-  return (
-    <>
-      <Card label="Sales today" value={money(company.currency, data?.sales)} />
-      <Card label="Bills today" value={data?.count ?? '–'} />
-      <Card label="Returns today" value={money(company.currency, data?.returns)} />
-    </>
-  )
-}
-
-function Dashboard() {
-  const { t } = useI18n()
-  const { me, can } = useMe()
-  const { company } = useCompany()
-  const { data: branches } = useBranches()
-  return (
-    <>
-      <PageHeader title="Dashboard" subtitle={`${t('Welcome')}, ${me.name}`} />
-      {can('sales.view') && <OfflineBillsWaiting />}
-      {can('inventory.transfer') && <RequestsWaiting />}
-      {(can('purchases.approve') || can('purchases.manage')) && <PurchaseRequestsWaiting />}
-      {can('inventory.view') && <ExpiryWarning />}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {(can('sales.view') || can('sales.view_own')) && <Today />}
-        {can('products.view') && <Count label="Products" path="products" />}
-        {can('customers.view') && <Count label="Customers" path="customers" />}
-        {can('suppliers.view') && <Count label="Vendors" path="vendors" />}
-        <Card label="Branches" value={branches?.filter((b) => b.company_id === company.id).length ?? '–'} />
-      </div>
-    </>
-  )
-}
+import { OfflineBills } from './OfflineBills'
 
 /** Shown instead of the app, for example when the shop is suspended. Signing out lets the computer be used for another shop. */
 function Blocked({ message }: { message: string }) {
@@ -128,9 +85,22 @@ function Workspace({ name, companies }: { name: string; companies: Company[] }) 
   const here = (p: string) => company.permissions.includes(p)
   const reports = here('reports.company.view') || can('reports.branch.view')
 
-  type Page = NavItem & { show: boolean; element: ReactElement; create?: ReactElement | false; detail?: ReactElement }
+  type Page = NavItem & { show: boolean; cards?: string; element: ReactElement; create?: ReactElement | false; detail?: ReactElement }
   // Hiding a page is only a convenience: the server checks every request again.
   const groups: { label: string; icon: NavItem['icon']; pages: Page[] }[] = [
+    { label: 'Masters', icon: Database, pages: [
+      { to: '/products', label: 'Products', icon: Box, show: can('products.view'), element: <Products /> },
+      { to: '/variants', label: 'Sizes & Colours', icon: Shirt, show: can('products.view') && !counterOnly, element: <Variants />, create: can('products.manage') && <VariantForm />, detail: <VariantPage /> },
+      { to: '/special-prices', label: 'Special Prices', icon: TicketPercent, show: can('products.view') && !counterOnly, element: <SpecialPrices />, create: here('products.manage') && <SpecialPriceForm />, detail: <SpecialPricePage /> },
+      { to: '/barcode-labels', label: 'Barcode Labels', icon: Barcode, show: can('products.view') && !counterOnly, element: <Labels /> },
+      { to: '/categories', label: 'Categories', icon: Tags, show: can('products.view'), element: <Categories /> },
+      { to: '/brands', label: 'Brands', icon: Tag, show: can('products.view'), element: <Brands /> },
+      { to: '/customers', label: 'Customers', icon: Contact, show: can('customers.view'), element: <Customers /> },
+      { to: '/vendors', label: 'Vendors', icon: Truck, show: can('suppliers.view'), element: <Vendors /> },
+      { to: '/units', label: 'Units', icon: Ruler, show: can('products.manage'), element: <Units /> },
+      { to: '/unit-groups', label: 'Unit Groups', icon: Scale, show: can('products.manage'), element: <UnitGroups /> },
+      { to: '/tax-groups', label: 'Tax Groups', icon: BadgePercent, show: can('products.manage') || can('settings.manage'), element: <TaxGroups /> },
+    ] },
     { label: 'Sales', icon: ReceiptText, pages: [
       { to: '/quotations', label: 'Quotations', icon: FileQuestion, show: can('sales.view') || can('sales.quote'), element: <SalesDocuments type="quotation" key="quotation" />, create: can('sales.quote') && <SalesFormPage kind="quotation" />, detail: <SalesDocumentPage type="quotation" /> },
       { to: '/proformas', label: 'Proforma Invoices', icon: ReceiptIcon, show: can('sales.view') || can('sales.quote'), element: <SalesDocuments type="proforma" key="proforma" />, create: can('sales.quote') && <SalesFormPage kind="proforma" />, detail: <SalesDocumentPage type="proforma" /> },
@@ -161,19 +131,6 @@ function Workspace({ name, companies }: { name: string; companies: Company[] }) 
       { to: '/transfers', label: 'Transfers', icon: ArrowLeftRight, show: can('inventory.view'), element: <Transfers />, create: can('inventory.transfer') && <NewTransfer />, detail: <TransferPage /> },
       { to: '/adjustments', label: 'Adjustments', icon: SlidersHorizontal, show: can('inventory.view'), element: <Adjustments />, create: can('inventory.adjust') && <NewAdjustment />, detail: <AdjustmentPage /> },
     ] },
-    { label: 'Masters', icon: Database, pages: [
-      { to: '/products', label: 'Products', icon: Box, show: can('products.view'), element: <Products /> },
-      { to: '/variants', label: 'Sizes & Colours', icon: Shirt, show: can('products.view') && !counterOnly, element: <Variants />, create: can('products.manage') && <VariantForm />, detail: <VariantPage /> },
-      { to: '/special-prices', label: 'Special Prices', icon: TicketPercent, show: can('products.view') && !counterOnly, element: <SpecialPrices />, create: here('products.manage') && <SpecialPriceForm />, detail: <SpecialPricePage /> },
-      { to: '/barcode-labels', label: 'Barcode Labels', icon: Barcode, show: can('products.view') && !counterOnly, element: <Labels /> },
-      { to: '/categories', label: 'Categories', icon: Tags, show: can('products.view'), element: <Categories /> },
-      { to: '/brands', label: 'Brands', icon: Tag, show: can('products.view'), element: <Brands /> },
-      { to: '/customers', label: 'Customers', icon: Contact, show: can('customers.view'), element: <Customers /> },
-      { to: '/vendors', label: 'Vendors', icon: Truck, show: can('suppliers.view'), element: <Vendors /> },
-      { to: '/units', label: 'Units', icon: Ruler, show: can('products.manage'), element: <Units /> },
-      { to: '/unit-groups', label: 'Unit Groups', icon: Scale, show: can('products.manage'), element: <UnitGroups /> },
-      { to: '/tax-groups', label: 'Tax Groups', icon: BadgePercent, show: can('products.manage') || can('settings.manage'), element: <TaxGroups /> },
-    ] },
     { label: 'Accounting', icon: Calculator, pages: [
       { to: '/expenses', label: 'Expenses', icon: ReceiptIcon, show: can('expenses.view'), element: <Expenses />, create: can('expenses.manage') && <NewExpense />, detail: <ExpensePage /> },
       { to: '/cash-bank', label: 'Cash and Bank', icon: Landmark, show: here('accounting.view'), element: <CashBank /> },
@@ -183,30 +140,34 @@ function Workspace({ name, companies }: { name: string; companies: Company[] }) 
       { to: '/month-closing', label: 'Month Closing', icon: LockKeyhole, show: here('accounting.view'), element: <MonthClosing /> },
     ] },
     { label: 'Reports', icon: BarChart3, pages: [
-      { to: '/reports/sales', label: 'Sales Report', icon: TrendingUp, show: reports, element: <SalesReport /> },
-      { to: '/reports/bill-profit', label: 'Profit per Bill', icon: Coins, show: reports, element: <BillProfit /> },
-      { to: '/reports/purchases', label: 'Purchase Report', icon: ShoppingCart, show: reports, element: <PurchaseReport /> },
-      { to: '/reports/offers', label: 'Quotations to Sales', icon: FileQuestion, show: reports, element: <OfferResults /> },
-      { to: '/reports/not-invoiced', label: 'Not Invoiced Yet', icon: Truck, show: reports, element: <NotInvoiced /> },
-      { to: '/reports/stock-movement', label: 'Stock Movement', icon: History, show: reports, element: <StockMovement /> },
-      { to: '/reports/reorder', label: 'Items to Reorder', icon: BellRing, show: reports, element: <Reorder /> },
-      { to: '/reports/fast-slow', label: 'Fast and Slow Items', icon: Gauge, show: reports, element: <FastSlow /> },
-      { to: '/reports/damage', label: 'Damage and Adjustments', icon: TriangleAlert, show: reports, element: <DamageReport /> },
-      { to: '/reports/lists', label: 'Lists', icon: ClipboardList, show: reports, element: <MasterLists /> },
-    ] },
-    { label: 'Account Reports', icon: BarChart3, pages: [
-      { to: '/reports/profit-loss', label: 'Profit and Loss', icon: CircleDollarSign, show: reports, element: <ProfitLoss /> },
-      { to: '/reports/expenses', label: 'Expense Report', icon: ReceiptIcon, show: reports, element: <ExpenseReport /> },
-      { to: '/reports/receivable', label: 'Who Owes You', icon: UserRoundPlus, show: reports, element: <OpenInvoices kind="customer" key="customer" /> },
-      { to: '/reports/payable', label: 'Whom You Owe', icon: UserRoundMinus, show: reports, element: <OpenInvoices kind="vendor" key="vendor" /> },
-      { to: '/reports/ledger', label: 'Account Statement', icon: ScrollText, show: reports, element: <Ledger /> },
-      { to: '/reports/balance-confirmation', label: 'Balance Confirmation', icon: FileText, show: reports, element: <BalanceConfirmation /> },
-      { to: '/reports/cash-book', label: 'Cash and Bank Book', icon: Landmark, show: reports, element: <CashBook /> },
-      { to: '/reports/day-book', label: 'Day Book', icon: CalendarDays, show: reports, element: <DayBook /> },
-      { to: '/reports/vat', label: 'VAT Report', icon: Percent, show: reports, element: <VatReport /> },
-      { to: '/reports/vat-details', label: 'VAT Details', icon: Percent, show: reports, element: <VatDetails /> },
-      { to: '/reports/balance-sheet', label: 'Balance Sheet', icon: PieChart, show: reports, element: <BalanceSheet /> },
-      { to: '/reports/trial-balance', label: 'Trial Balance', icon: Scale, show: reports, element: <TrialBalance /> },
+      ...reportMenu.map(({ group, ...item }) => ({ ...item, show: reports, element: <></>, cards: group ?? 'all' })),
+      { to: '/reports/sales', label: 'Sales Report', icon: TrendingUp, show: reports, hidden: true, element: <SalesReport /> },
+      { to: '/reports/bill-profit', label: 'Profit per Bill', icon: Coins, show: reports, hidden: true, element: <BillProfit /> },
+      { to: '/reports/purchases', label: 'Purchase Report', icon: ShoppingCart, show: reports, hidden: true, element: <PurchaseReport /> },
+      { to: '/reports/awaited', label: 'Orders Not Received', icon: PackageX, show: reports, hidden: true, element: <AwaitedOrders /> },
+      { to: '/reports/purchases-sales', label: 'Purchases and Sales', icon: Scale, show: reports, hidden: true, element: <PurchasesAndSales /> },
+      { to: '/reports/offers', label: 'Quotations to Sales', icon: FileQuestion, show: reports, hidden: true, element: <OfferResults /> },
+      { to: '/reports/not-invoiced', label: 'Not Invoiced Yet', icon: Truck, show: reports, hidden: true, element: <NotInvoiced /> },
+      { to: '/reports/stock-movement', label: 'Stock Movement', icon: History, show: reports, hidden: true, element: <StockMovement /> },
+      { to: '/reports/transfers', label: 'Stock Transfers', icon: ArrowLeftRight, show: reports, hidden: true, element: <TransferReport /> },
+      { to: '/reports/reorder', label: 'Items to Reorder', icon: BellRing, show: reports, hidden: true, element: <Reorder /> },
+      { to: '/reports/fast-slow', label: 'Fast and Slow Items', icon: Gauge, show: reports, hidden: true, element: <FastSlow /> },
+      { to: '/reports/damage', label: 'Damage and Adjustments', icon: TriangleAlert, show: reports, hidden: true, element: <DamageReport /> },
+      { to: '/reports/lists', label: 'Lists', icon: ClipboardList, show: reports, hidden: true, element: <MasterLists /> },
+      { to: '/reports/day-summary', label: 'Day Summary', icon: CalendarDays, show: reports, hidden: true, element: <DaySummary /> },
+      { to: '/reports/profit-loss', label: 'Profit and Loss', icon: CircleDollarSign, show: reports, hidden: true, element: <ProfitLoss /> },
+      { to: '/reports/expenses', label: 'Expense Report', icon: ReceiptIcon, show: reports, hidden: true, element: <ExpenseReport /> },
+      { to: '/reports/receivable', label: 'Who Owes You', icon: UserRoundPlus, show: reports, hidden: true, element: <OpenInvoices kind="customer" key="customer" /> },
+      { to: '/reports/payable', label: 'Whom You Owe', icon: UserRoundMinus, show: reports, hidden: true, element: <OpenInvoices kind="vendor" key="vendor" /> },
+      { to: '/reports/ledger', label: 'Account Statement', icon: ScrollText, show: reports, hidden: true, element: <Ledger /> },
+      { to: '/reports/balance-confirmation', label: 'Balance Confirmation', icon: FileText, show: reports, hidden: true, element: <BalanceConfirmation /> },
+      { to: '/reports/receipts-payments', label: 'Receipts and Payments', icon: Wallet, show: reports, hidden: true, element: <MoneySummary /> },
+      { to: '/reports/cash-book', label: 'Cash and Bank Book', icon: Landmark, show: reports, hidden: true, element: <CashBook /> },
+      { to: '/reports/day-book', label: 'Day Book', icon: CalendarDays, show: reports, hidden: true, element: <DayBook /> },
+      { to: '/reports/vat', label: 'VAT Report', icon: Percent, show: reports, hidden: true, element: <VatReport /> },
+      { to: '/reports/vat-details', label: 'VAT Details', icon: Percent, show: reports, hidden: true, element: <VatDetails /> },
+      { to: '/reports/balance-sheet', label: 'Balance Sheet', icon: PieChart, show: reports, hidden: true, element: <BalanceSheet /> },
+      { to: '/reports/trial-balance', label: 'Trial Balance', icon: Scale, show: reports, hidden: true, element: <TrialBalance /> },
     ] },
     { label: 'Settings', icon: Settings, pages: [
       oneCompany
@@ -231,10 +192,10 @@ function Workspace({ name, companies }: { name: string; companies: Company[] }) 
       {/* The key resets page state, such as open forms, when the user switches company. */}
       <Routes key={company.id}>
         {canSell && <Route path="/pos" element={<PosApp home={counterOnly ? '/sales' : '/'} />} />}
-        <Route element={<Shell title={name} userName={me.name} logoutPath="logout" banner={<PlanBanner />} tools={selector} creates={visible.flatMap((g) => g.children).filter((p) => p.create)} nav={[...(counterOnly ? [] : [{ to: '/', label: 'Dashboard', icon: LayoutDashboard }]), ...(canSell ? [{ to: '/pos', label: 'POS', icon: MonitorSmartphone }] : []), ...visible]} />}>
+        <Route element={<Shell title={name} userName={me.name} logoutPath="logout" banner={<PlanBanner />} tools={selector} creates={[...visible.filter((g) => g.label !== 'Masters'), ...visible.filter((g) => g.label === 'Masters')].flatMap((g) => g.children).filter((p) => p.create)} nav={[...(counterOnly ? [] : [{ to: '/', label: 'Dashboard', icon: LayoutDashboard }]), ...(canSell ? [{ to: '/pos', label: 'POS', icon: MonitorSmartphone }] : []), ...visible]} />}>
           <Route index element={counterOnly ? <Navigate to="/pos" replace /> : <Dashboard />} />
           {visible.flatMap((g) => g.children).flatMap((p) => [
-            <Route key={p.to} path={p.to} element={p.element} />,
+            <Route key={p.to} path={p.to} element={p.cards ? <AllReports key={p.cards} group={p.cards} pages={visible.flatMap((g) => g.children)} /> : p.hidden ? <><BackToGroup />{p.element}</> : p.element} />,
             p.create && <Route key={`${p.to}/new`} path={`${p.to}/new`} element={p.create} />,
             p.detail && <Route key={`${p.to}/:id`} path={`${p.to}/:id`} element={p.detail} />,
           ])}

@@ -3,6 +3,7 @@
 namespace App\Services\Companies;
 
 use App\Models\Tenant\Branch;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 
 class Sequence
@@ -22,6 +23,20 @@ class Sequence
              ON CONFLICT (company_id, key) DO UPDATE SET last_value = document_sequences.last_value + 1 RETURNING last_value',
             [$companyId, $key],
         )->last_value;
+    }
+
+    /**
+     * The next free code of a customer or vendor, such as C00012. Numbers that somebody already typed in by hand are skipped.
+     *
+     * @param  class-string<Model>  $model
+     */
+    public static function code(string $model, int $companyId, string $prefix): string
+    {
+        do {
+            $code = $prefix.str_pad((string) self::next($companyId, (new $model)->getTable()), 5, '0', STR_PAD_LEFT);
+        } while ($model::where('company_id', $companyId)->where('code', $code)->exists());
+
+        return $code;
     }
 
     /** A document number such as MAIN-INV-000001. */

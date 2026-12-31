@@ -72,13 +72,7 @@ abstract class PartyController extends MasterController
     {
         if (empty($data['code'])) {
             unset($data['code']);
-            while (! $record->code) {
-                $code = $this->codePrefix.str_pad((string) Sequence::next($data['company_id'], $record->getTable()), 5, '0', STR_PAD_LEFT);
-                // Skip numbers that somebody already typed in by hand.
-                if (! $this->model::where('company_id', $data['company_id'])->where('code', $code)->exists()) {
-                    $record->code = $code;
-                }
-            }
+            $record->code ??= Sequence::code($this->model, $data['company_id'], $this->codePrefix);
         }
 
         return parent::save($record, $data);

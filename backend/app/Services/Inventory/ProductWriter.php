@@ -9,7 +9,7 @@ use App\Services\Companies\Sequence;
 /** Saves a product with its units. Used by the product form and by the import. The values must be checked already. */
 class ProductWriter
 {
-    public function __construct(private BatchService $batches, private SerialService $serials) {}
+    public function __construct(private BatchService $batches, private SerialService $serials, private ProductPhotos $photos) {}
 
     public const FAMILY_MESSAGE = 'This product is one of several sizes or colours. Change its name, category, brand, tax, reorder level and basic unit in Masters > Sizes & Colours.';
 
@@ -44,6 +44,10 @@ class ProductWriter
         $switched = $record->exists && $record->isDirty('tracks_expiry');
         $numbered = $record->exists && $record->isDirty('tracks_serials');
         $record->save();
+        // The import and the sizes page do not send a picture, so they leave it as it is.
+        if (array_key_exists('photo', $data)) {
+            $this->photos->save($record, $data['photo']);
+        }
         if ($switched) {
             $this->batches->forget($record->id);
         }

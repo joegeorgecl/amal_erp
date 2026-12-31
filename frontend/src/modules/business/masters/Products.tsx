@@ -1,6 +1,7 @@
 import { Plus, Trash2 } from 'lucide-react'
 import type { FieldErrors } from '../../../lib/api'
 import { MasterPage, Names } from '../../../components/MasterPage'
+import { Photo, PhotoField } from '../../../components/Photo'
 import { Button, Input, Select } from '../../../components/ui'
 import { money } from '../../../lib/countries'
 import { useI18n } from '../../../lib/i18n'
@@ -27,7 +28,7 @@ export function Products() {
   return <MasterPage<Product> path="products" title="Products" subtitle="Manage what you sell, with prices and barcodes" singular="Product" canManage={manage} tools={manage && <ProductTools />}
     columns={[
       { header: 'SKU', cell: (p) => <span className="font-mono">{p.sku}</span> },
-      { header: 'Name', cell: (p) => <Names row={p} /> },
+      { header: 'Name', cell: (p) => <div className="flex items-center gap-3"><Photo photo={p.photo} className="size-10 shrink-0 rounded-md border border-slate-200" /><div><Names row={p} /></div></div> },
       { header: 'Category', cell: (p) => p.category.name },
       { header: 'Units', cell: (p) => p.units.map((u) => u.unit.name).join(', ') },
       { header: 'Selling price', cell: (p) => money(company.currency, base(p)?.selling_price) },
@@ -56,7 +57,7 @@ export function Products() {
       { name: 'warranty_months', label: 'Warranty in months', type: 'number', show: (v) => v.type === 'stock' && !!v.tracks_serials, hint: 'Counted from the day of sale. Leave empty if there is none.' },
       { name: 'description', label: 'Description' },
     ]}
-    extra={(values, set, errors) => <>{!single(values) && <p className="rounded-lg bg-brand-soft p-3 text-sm"><span className="font-semibold">{String(values.name)}</span><br />{t('This is one of several sizes or colours. Change the name, category and tax in Sizes & Colours.')}</p>}<Packs fixed={!single(values)} value={values.units as Pack[]} units={active(units) ?? []} onChange={(u) => set('units', u)} errors={errors} /></>} />
+    extra={(values, set, errors) => <>{!single(values) && <p className="rounded-lg bg-brand-soft p-3 text-sm"><span className="font-semibold">{String(values.name)}</span><br />{t('This is one of several sizes or colours. Change the name, category and tax in Sizes & Colours.')}</p>}<PhotoField value={(values.photo as string) ?? null} onChange={(p) => set('photo', p)} error={errors.photo} /><Packs fixed={!single(values)} value={values.units as Pack[]} units={active(units) ?? []} onChange={(u) => set('units', u)} errors={errors} /></>} />
 }
 
 function Packs({ value, units, onChange, errors, fixed }: { fixed: boolean; value: Pack[]; units: Unit[]; onChange: (p: Pack[]) => void; errors: FieldErrors }) {

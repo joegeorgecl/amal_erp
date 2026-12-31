@@ -32,8 +32,8 @@ type Document = Omit<Row, 'customer'> & {
 
 function Status({ type, status }: { type: Type | 'delivery'; status: string }) {
   const { t } = useI18n()
-  const looks: Record<string, ['green' | 'red' | 'amber' | 'violet' | 'slate', string]> = {
-    open: type === 'delivery' ? ['amber', 'Not invoiced'] : ['violet', 'Open'], partly: ['amber', 'Partly sent'], done: ['green', 'Completed'], accepted: ['green', 'Accepted'],
+  const looks: Record<string, ['green' | 'red' | 'amber' | 'blue' | 'slate', string]> = {
+    open: type === 'delivery' ? ['amber', 'Not invoiced'] : ['blue', 'Open'], partly: ['amber', 'Partly sent'], done: ['green', 'Completed'], accepted: ['green', 'Accepted'],
     expired: ['red', 'Expired'], closed: ['slate', 'Closed'], cancelled: ['red', 'Cancelled'], invoiced: ['green', 'Invoiced'],
   }
   const [tone, label] = looks[status] ?? ['slate', status]

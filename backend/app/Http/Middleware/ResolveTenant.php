@@ -18,7 +18,8 @@ class ResolveTenant
 
     public function handle(Request $request, Closure $next): Response
     {
-        $id = (string) $request->header(self::HEADER);
+        // The address of a picture has the number in it, because an <img> cannot send headers.
+        $id = (string) ($request->route('shop') ?? $request->header(self::HEADER));
         $tenant = preg_match('/^[0-9]{1,9}$/', $id) ? Tenant::where('shop_id', (int) $id)->first() : null;
 
         if (! $tenant) {

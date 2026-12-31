@@ -73,7 +73,7 @@ export function Customers() {
     columns={[
       { header: 'Code', cell: (r) => <span className="font-mono">{r.code}</span> },
       { header: 'Name', cell: (r) => <Names row={r} /> },
-      { header: 'Type', cell: (r) => <Badge tone={r.type === 'B2B' ? 'violet' : 'slate'}>{r.type}</Badge> },
+      { header: 'Type', cell: (r) => <Badge tone={r.type === 'B2B' ? 'blue' : 'slate'}>{r.type}</Badge> },
       { header: 'Mobile', cell: (r) => <span dir="ltr">{r.mobile ?? '–'}</span> },
       { header: 'VAT number', cell: (r) => r.vat_number ?? '–' },
       { header: 'Credit limit', cell: (r) => money(company.currency, r.credit_limit) },

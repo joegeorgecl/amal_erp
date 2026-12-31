@@ -21,7 +21,7 @@ const sources: Record<string, [label: string, path?: string]> = {
   goods_receipt: ['Goods Received', '/goods-receipts'], goods_receipt_cancelled: ['Goods Received', '/goods-receipts'], delivery: ['Delivery note', '/deliveries'], delivery_cancelled: ['Delivery note', '/deliveries'],
   transfer_sent: ['Transfer', '/transfers'], transfer_finished: ['Transfer', '/transfers'], stock_adjustment_document: ['Stock adjustment', '/adjustments'], shift: ['Shift'], late_bill: ['Late offline bill', '/sales'], voucher: ['Receipt or payment', '/vouchers'], expense: ['Expense', '/expenses'],
 }
-const sourceOf = (type: string) => sources[type] ?? [type.replaceAll('_', ' ')]
+export const sourceOf = (type: string) => sources[type] ?? [type.replaceAll('_', ' ')]
 
 type Row = { id: number; number: string; entry_date: string; description: string; source_type: string; total: string }
 export function Journal() {
@@ -37,7 +37,7 @@ export function Journal() {
         { header: 'Number', cell: (e) => <span className="font-mono">{e.number}</span> },
         { header: 'Date', cell: (e) => date(e.entry_date) },
         { header: 'Description', cell: (e) => e.description },
-        { header: 'From', cell: (e) => <Badge tone={e.source_type === 'manual' ? 'violet' : 'slate'}>{t(sourceOf(e.source_type)[0])}</Badge> },
+        { header: 'From', cell: (e) => <Badge tone={e.source_type === 'manual' ? 'blue' : 'slate'}>{t(sourceOf(e.source_type)[0])}</Badge> },
         { header: 'Amount', cell: (e) => <span dir="ltr" className="whitespace-nowrap">{money(company.currency, e.total)}</span> },
         { header: '', cell: (e) => <Button variant="ghost" onClick={() => open(`/journal/${e.id}`)}>{t('Open')}</Button> },
       ]} />

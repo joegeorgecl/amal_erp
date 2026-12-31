@@ -459,6 +459,114 @@ class SalesTest extends TestCase
         $this->send('POST', "sales/$id/payments", ['uuid' => (string) Str::uuid(), 'amount' => '1'] + $pay)->assertStatus(422);
     }
 
+    public function test_a_product_has_a_photo(): void
+    {
+        $png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+        $path = "products/$this->product";
+        $form = $this->send('GET', "products?company_id=$this->company&search=Water")->json('data.0');
+        $form['units'] = array_map(fn ($u) => collect($u)->only('unit_id', 'is_base', 'factor', 'selling_price', 'wholesale_price', 'min_price', 'barcode')->all(), $form['units']);
+        $this->assertNull($form['photo']);
+        $key = $this->send('PUT', $path, [...$form, 'photo' => $png])->assertOk()->json('photo');
+        $this->assertMatchesRegularExpression('/^[a-z0-9]{32}$/', $key);
+
+        // Shown without a sign-in and without headers, as a browser asks for it. Only in the shop it belongs to.
+        $shop = $this->t->shop_id;
+        $photo = $this->get("/api/v1/photos/$shop/$key")->assertOk()->assertHeader('Content-Type', 'image/png');
+        $this->assertSame(base64_decode(substr($png, 22)), $photo->getContent());
+        $this->assertStringContainsString('immutable', $photo->headers->get('Cache-Control'));
+        $this->get("/api/v1/photos/$shop/".str_repeat('a', 32))->assertNotFound();
+        $other = $this->tenant('beta')->shop_id;
+        $this->get("/api/v1/photos/$other/$key")->assertNotFound();
+
+        $this->shift();
+        $this->assertSame($key, collect($this->send('GET', 'pos/catalog')->json('products'))->firstWhere('id', $this->product)['photo']);
+
+        // Saving the form again keeps the picture, another one gets another address, and only real pictures are taken.
+        $this->send('PUT', $path, [...$form, 'photo' => $key])->assertOk()->assertJsonPath('photo', $key);
+        $this->send('PUT', $path, collect($form)->except('photo')->all())->assertOk()->assertJsonPath('photo', $key);
+        foreach (['data:image/png;base64,'.base64_encode('<svg onload="x"/>'), 'data:text/html;base64,'.base64_encode('<b>'), 'data:image/png;base64,'] as $bad) {
+            $this->send('PUT', $path, [...$form, 'photo' => $bad])->assertStatus(422)->assertJsonValidationErrors('photo');
+        }
+        $this->assertNotSame($key, $new = $this->send('PUT', $path, [...$form, 'photo' => $png])->json('photo'));
+        $this->get("/api/v1/photos/$shop/$key")->assertNotFound();
+        $this->send('PUT', $path, [...$form, 'photo' => null])->assertOk()->assertJsonPath('photo', null);
+        $this->get("/api/v1/photos/$shop/$new")->assertNotFound();
+
+        $this->send('PUT', $path, [...$form, 'photo' => $png], $this->staff('till', 'Cashier'))->assertForbidden();
+    }
+
+    public function test_a_cashier_adds_a_customer_during_a_sale(): void
+    {
+        $this->stock('10', '0.50')->assertCreated();
+        $till = $this->staff('till', 'Cashier');
+        $add = fn (string $name, string $mobile, ?string $token = null) => $this->send('POST', 'pos/customers', ['name' => $name, 'mobile' => $mobile, 'credit_limit' => '999', 'price_level' => 'wholesale', 'type' => 'B2B'], $token ?? $till);
+        $add('Sara', '91234567')->assertStatus(422)->assertJsonPath('code', 'no_shift');
+        $shift = $this->shift($till);
+
+        // Credit and wholesale prices are not for the counter, whatever is sent.
+        $new = $add('Sara', '9123 4567')->assertCreated()->assertJsonPath('name', 'Sara')->assertJsonPath('credit_limit', null)->assertJsonPath('price_level', 'retail')->assertJsonPath('type', 'B2C');
+        $this->sell($shift, [[$this->piece, '1']], '1.15', ['cash' => '1.15'], ['customer_id' => $new->json('id')], $till)->assertCreated()->assertJsonPath('customer.name', 'Sara');
+        $this->sell($shift, [[$this->piece, '1']], '1.15', ['credit' => '1.15'], ['customer_id' => $new->json('id')], $till)->assertStatus(422);
+
+        // One person, one entry: the same number in another spelling is found and not saved again.
+        foreach (['91234567', '+968 9123-4567', '0096891234567'] as $same) {
+            $add('Sarah', $same)->assertStatus(422)->assertJsonPath('code', 'mobile_taken');
+            $this->send('GET', 'pos/customers?search='.urlencode($same), [], $till)->assertJsonPath('data.0.name', 'Sara')->assertJsonCount(1, 'data');
+        }
+        $second = $add('Omar', '+968 9999 8888')->assertCreated();
+        $add('Omar', '99998888')->assertStatus(422);
+        $this->assertNotSame($new->json('code'), $second->json('code'));
+        foreach ([['', '91110000'], ['Ali', ''], ['Ali', '123'], ['Ali', 'call me']] as [$name, $mobile]) {
+            $add($name, $mobile)->assertStatus(422)->assertJsonStructure(['errors']);
+        }
+
+        // The customer page itself stays closed to the cashier.
+        $this->send('POST', 'customers', ['company_id' => $this->company, 'name' => 'X', 'type' => 'B2C', 'price_level' => 'retail'], $till)->assertForbidden();
+        $this->send('PUT', "customers/{$new->json('id')}", ['name' => 'X', 'type' => 'B2C', 'price_level' => 'retail', 'credit_limit' => '500'], $till)->assertForbidden();
+        $this->send('POST', 'customers', ['company_id' => $this->company, 'name' => 'By hand', 'type' => 'B2C', 'price_level' => 'retail'])->assertCreated()->assertJsonPath('code', fn (string $c) => $c > $second->json('code'));
+    }
+
+    public function test_the_dashboard_shows_the_figures_of_the_reports(): void
+    {
+        $this->travelTo(now('Asia/Riyadh')->setTime(12, 0)->utc());
+        $this->stock('100', '0.50')->assertCreated();
+        $customer = $this->send('POST', 'customers', ['company_id' => $this->company, 'name' => 'Hotel', 'type' => 'B2C', 'price_level' => 'retail', 'credit_limit' => '100', 'credit_days' => 0])->assertCreated()->json('id');
+        $url = "reports/dashboard?company_id=$this->company";
+
+        // Eight days ago: too old for the week, but still owed and late.
+        $this->travel(-8)->days();
+        $this->invoice($customer, [[$this->piece, '10', '1.15']], '11.50')->assertCreated();
+        $this->travel(7)->days();
+        $old = $this->invoice($customer, [[$this->piece, '4', '1.15']], '4.60')->assertCreated()->json('id');
+        $this->travel(1)->days();
+        $shift = $this->shift();
+        $this->sell($shift, [[$this->piece, '6']], '6.90', ['cash' => '6.90'])->assertCreated();
+        $line = $this->send('GET', "sales/$old")->json('lines.0.id');
+        $this->giveBack($old, [[$line, '1']], ['method' => 'bank'])->assertCreated();
+
+        $d = $this->send('GET', $url)->assertOk()->assertJsonCount(7, 'days')->json();
+        $today = $this->t->run(fn () => Company::first()->today());
+        $this->assertSame($today, $d['days'][6]['day']);
+        $this->assertEquals([4.60, 5.75], [(float) $d['days'][5]['total'], (float) $d['days'][6]['total']]);
+        $this->assertEquals([1, 1], [$d['days'][5]['bills'], $d['days'][6]['bills']]);
+        foreach ($d['days'] as $day) {
+            $report = $this->send('GET', "reports/sales?company_id=$this->company&from={$day['day']}&to={$day['day']}&by=day")->json('totals');
+            $this->assertEquals([(float) $report['total'], (float) $report['profit']], [(float) $day['total'], (float) $day['profit']]);
+        }
+        $this->assertCount(1, $d['best']);
+        $this->assertEquals(9, (float) $d['best'][0]['quantity']);
+        $this->assertEquals(14.95, (float) $d['customers']['balance']);
+        $this->assertSame(1, $d['customers']['late']);
+        $this->assertSame($this->send('GET', "reports/open-invoices?company_id=$this->company&kind=customer")->json('totals.balance'), $d['customers']['balance']);
+        $this->assertEquals(6.90, (float) $d['money']);
+
+        // One branch does not show the money of the company. A cashier sees nothing of this.
+        $manager = $this->staff('bm', 'Branch Manager', $this->branch);
+        $this->send('GET', $url, [], $manager)->assertForbidden();
+        $this->send('GET', "$url&branch_id=$this->branch", [], $manager)->assertOk()->assertJsonPath('money', null)->assertJsonPath('customers.late', 1);
+        $this->send('GET', "$url&branch_id=$this->branch", [], $this->staff('till', 'Cashier', $this->branch))->assertForbidden();
+    }
+
     public function test_salesperson_terms_delivery_charge_and_credit_days(): void
     {
         $this->stock('100', '0.50')->assertCreated();

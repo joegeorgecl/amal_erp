@@ -34,7 +34,7 @@ const methods = { cash: 'Cash', bank: 'Bank transfer' }
 function DueBadge({ due, total, overdue }: { due: string; total: string; overdue?: boolean }) {
   const { t } = useI18n()
   const open = Number(due)
-  if (open < 0) return <Badge tone="violet">{t('Vendor owes you')}</Badge>
+  if (open < 0) return <Badge tone="blue">{t('Vendor owes you')}</Badge>
   if (!open) return <Badge tone="green">{t('Settled')}</Badge>
   return <Badge tone={overdue ? 'red' : 'amber'}>{t(overdue ? 'Overdue' : open < Number(total) ? 'Partly paid' : 'Not paid')}</Badge>
 }

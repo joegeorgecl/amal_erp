@@ -15,9 +15,11 @@ use App\Models\Tenant\SpecialPrice;
 use App\Models\Tenant\User;
 use App\Services\Access\AccessControl;
 use App\Services\Access\Scope;
+use App\Services\Companies\Sequence;
 use App\Services\Inventory\BatchService;
 use App\Services\Sales\SaleService;
 use App\Support\ApiException;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -111,7 +113,7 @@ class PosController extends Controller
                 // The delivery charge can be sold at the till once it has a price of its own.
                 ->where(fn ($q) => $q->whereNull('system_key')->orWhereHas('units', fn ($u) => $u->where('selling_price', '>', 0)))->orderBy('name')->get()
                 ->map(fn (Product $p) => [
-                    'id' => $p->id, 'sku' => $p->sku, 'name' => $p->name, 'name_ar' => $p->name_ar, 'category_id' => $p->category_id, 'family_id' => $p->family_id, 'variant' => $p->variant, 'includes_tax' => $p->price_includes_tax, 'tracks_serials' => $p->tracks_serials,
+                    'id' => $p->id, 'sku' => $p->sku, 'name' => $p->name, 'name_ar' => $p->name_ar, 'category_id' => $p->category_id, 'family_id' => $p->family_id, 'variant' => $p->variant, 'photo' => $p->photo, 'includes_tax' => $p->price_includes_tax, 'tracks_serials' => $p->tracks_serials,
                     'tax_rate' => (string) $p->taxGroup->getRawOriginal('rate'), 'exemption_reason' => $p->taxGroup->exemption_reason, 'stock' => $p->type === 'stock' ? (float) bcsub($stock[$p->id] ?? '0', $expired[$p->id] ?? '0', 6) : null,
                     'units' => $p->units->map(fn ($u) => [
                         'id' => $u->id, 'name' => $u->unit->name, 'name_ar' => $u->unit->name_ar, 'factor' => $u->factor, 'decimals' => $u->unit->allows_decimals,
@@ -129,8 +131,39 @@ class PosController extends Controller
         $search = '%'.trim((string) $request->query('search')).'%';
 
         return response()->json(['data' => Customer::where(['company_id' => $shift->company_id, 'is_active' => true])
-            ->where(fn ($q) => $q->whereLike('name', $search)->orWhereLike('name_ar', $search)->orWhereLike('mobile', $search)->orWhereLike('code', $search))
+            ->where(fn ($q) => $q->whereLike('name', $search)->orWhereLike('name_ar', $search)->orWhereLike('mobile', $search)->orWhereLike('code', $search)->orWhere(fn ($q) => $this->sameMobile($q, $search)))
             ->orderByDesc('is_walk_in')->orderBy('name')->limit($request->boolean('all') ? 5000 : 20)->get(self::CUSTOMER)]);
+    }
+
+    /** Somebody new at the counter. Only a name and mobile: prices, credit and tax details are for the customer page and its own permission. */
+    public function addCustomer(Request $request): JsonResponse
+    {
+        $shift = $this->requireShift($request);
+        $this->access->authorize($request->user(), 'customers.view', Scope::branch($shift->branch));
+        $data = $request->validate(['name' => 'required|string|max:150', 'mobile' => ['required', 'string', 'max:30', 'regex:/^\+?[\d\s()-]+$/', fn ($a, $v, $fail) => strlen(preg_replace('/\D/', '', $v)) < 7 ? $fail('This mobile number is too short.') : null]],
+            ['mobile.regex' => 'Use only digits for the mobile number.']);
+        $customer = DB::transaction(function () use ($shift, $data) {
+            // Taking the code first makes two tills wait for each other, so the same number is never saved twice.
+            $code = Sequence::code(Customer::class, $shift->company_id, 'C');
+            if ($known = $this->sameMobile(Customer::where(['company_id' => $shift->company_id, 'is_active' => true]), $data['mobile'])->first()) {
+                throw new ApiException('mobile_taken', "This mobile number already belongs to $known->name.");
+            }
+            $customer = Customer::create([...$data, 'company_id' => $shift->company_id, 'code' => $code, 'type' => 'B2C', 'price_level' => 'retail']);
+            AuditLog::record('created', $customer, null, $customer->only('code', 'name', 'mobile'), $shift->company_id, $shift->branch_id);
+
+            return $customer;
+        });
+
+        return response()->json(Customer::whereKey($customer->id)->first(self::CUSTOMER), 201);
+    }
+
+    /** The same number however it was typed: with spaces, or with and without the country code. */
+    private function sameMobile(Builder $query, string $typed): Builder
+    {
+        $digits = ltrim(preg_replace('/\D/', '', $typed), '0');
+        $saved = "ltrim(regexp_replace(mobile, '\\D', '', 'g'), '0')";
+
+        return strlen($digits) < 7 ? $query->whereRaw('false') : $query->whereRaw("length($saved) >= 7 AND (right($saved, length(?)) = ? OR right(?, length($saved)) = $saved)", [$digits, $digits, $digits]);
     }
 
     public function held(Request $request): JsonResponse

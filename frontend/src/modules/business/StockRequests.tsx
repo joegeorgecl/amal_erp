@@ -16,7 +16,7 @@ import { TransferBadge, useDestinations } from './Inventory'
 import { Both, PrintSheet } from './PrintSheet'
 import { Records, when } from './Sales'
 
-const states = { open: ['Waiting', 'amber'], partly: ['Partly sent', 'violet'], done: ['Completed', 'green'], rejected: ['Rejected', 'red'], cancelled: ['Cancelled', 'red'], closed: ['Closed', 'slate'] } as const
+const states = { open: ['Waiting', 'amber'], partly: ['Partly sent', 'blue'], done: ['Completed', 'green'], rejected: ['Rejected', 'red'], cancelled: ['Cancelled', 'red'], closed: ['Closed', 'slate'] } as const
 type State = keyof typeof states
 type Row = { id: number; number: string; created_at: string; status: State; needed_by: string | null; lines_count: number; branch: string; from: string; user: string }
 type Line = { id: number; name: string; name_ar: string | null; unit_name: string; quantity: string; sent: string }
@@ -133,7 +133,7 @@ export function RequestsWaiting() {
   const { data } = useQuery({ queryKey: ['records', 'stock-requests', params], queryFn: async () => (await api.get<Paginated<Row>>('stock-requests', { params })).data })
   if (!data?.total) return null
   return (
-    <div role="status" className="mb-5 flex flex-wrap items-center gap-3 rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 text-sm text-violet-900">
+    <div role="status" className="mb-5 flex flex-wrap items-center gap-3 rounded-xl border border-brand-line bg-brand-soft px-4 py-3 text-sm text-brand-dark">
       <Inbox size={18} />
       <span className="font-semibold">{t('Stock requests waiting for you')}: {data.total}</span>
       <Button className="ms-auto h-9!" onClick={() => open(data.total === 1 ? `/stock-requests/${data.data[0].id}` : '/stock-requests')}>{t('Show')}</Button>

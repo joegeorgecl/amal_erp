@@ -90,7 +90,7 @@ function DaysBadge({ days }: { days: number | null }) {
   return <Badge tone={days <= 30 ? 'amber' : 'green'}>{days === 0 ? t('Last day') : `${days} ${t(days === 1 ? 'day left' : 'days left')}`}</Badge>
 }
 
-const useSummary = (params: Record<string, number>) => useQuery({ queryKey: ['records', 'stock/expiry', 'summary', params], queryFn: async () => (await api.get<Paginated<Row> & { summary: Summary }>('stock/expiry', { params })).data.summary }).data
+export const useSummary = (params: Record<string, number>) => useQuery({ queryKey: ['records', 'stock/expiry', 'summary', params], queryFn: async () => (await api.get<Paginated<Row> & { summary: Summary }>('stock/expiry', { params })).data.summary }).data
 
 /** On the dashboard, only when something needs attention. */
 export function ExpiryWarning() {

@@ -1,12 +1,13 @@
 import * as Dialog from '@radix-ui/react-dialog'
 import { ChevronDown, CornerDownLeft, Languages, LogOut, Menu, Plus, Search, Store, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as KeyEvent, type ReactNode } from 'react'
-import { NavLink, Outlet, useNavigate } from 'react-router'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { api, home, session } from '../lib/api'
 import { useI18n } from '../lib/i18n'
 import { forget, useOffline } from '../lib/offline'
 
-export type NavItem = { to: string; label: string; icon: LucideIcon }
+/** `hidden` pages are left out of the sidebar but found with Ctrl+K. `covers` tells which other addresses belong to an item. */
+export type NavItem = { to: string; label: string; icon: LucideIcon; hidden?: boolean; covers?: (address: string) => boolean }
 export type NavGroup = { label: string; icon: LucideIcon; children: NavItem[] }
 
 type Props = { title: string; userName: string; nav: (NavItem | NavGroup)[]; logoutPath: string; banner?: ReactNode; tools?: ReactNode; creates?: NavItem[] }
@@ -40,7 +41,7 @@ export function Shell({ title, userName, nav, logoutPath, banner, tools, creates
       <aside className={`${open ? 'flex' : 'hidden'} fixed inset-y-0 start-0 z-40 w-60 shrink-0 flex-col bg-side text-side-text md:sticky md:top-0 md:flex md:h-screen`}>
         <div className="flex h-16 items-center gap-2.5 px-5">
           <span className="grid size-8 place-items-center rounded-lg bg-brand text-white"><Store size={17} /></span>
-          <span className="truncate font-semibold text-white">{title}</span>
+          <span className="truncate font-semibold text-side-strong">{title}</span>
         </div>
         <nav className="side-scroll flex-1 space-y-0.5 overflow-y-auto px-3 pb-6">
           {nav.map((item) => ('children' in item ? <Section key={item.label} group={item} onNavigate={close} /> : <Item key={item.to} item={item} onNavigate={close} />))}
@@ -75,12 +76,13 @@ export function Shell({ title, userName, nav, logoutPath, banner, tools, creates
 
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase()
 
-const link = (active: boolean) => `flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${active ? 'bg-brand font-medium text-white' : 'hover:bg-side-hover hover:text-white'}`
+const link = (active: boolean) => `flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${active ? 'bg-brand font-medium text-white' : 'hover:bg-side-hover hover:text-side-strong'}`
 
-function Item({ item: { to, label, icon: Icon }, onNavigate }: { item: NavItem; onNavigate: () => void }) {
+function Item({ item: { to, label, icon: Icon, covers }, onNavigate }: { item: NavItem; onNavigate: () => void }) {
   const { t } = useI18n()
+  const at = useLocation()
   return (
-    <NavLink to={to} end={to === '/'} onClick={onNavigate} className={({ isActive }) => link(isActive)}>
+    <NavLink to={to} end={to === '/' || to === '/reports'} onClick={onNavigate} className={({ isActive }) => link(isActive || !!covers?.(at.pathname + at.search))}>
       <Icon size={17} className="shrink-0" /> <span className="truncate">{t(label)}</span>
     </NavLink>
   )
@@ -92,7 +94,7 @@ function Section({ group, onNavigate }: { group: NavGroup; onNavigate: () => voi
   return (
     <div className="pt-4">
       <p className="px-3 pb-1.5 text-[11px] font-semibold tracking-wider text-side-muted uppercase">{t(group.label)}</p>
-      {group.children.map((c) => <Item key={c.to} item={c} onNavigate={onNavigate} />)}
+      {group.children.filter((c) => !c.hidden).map((c) => <Item key={c.to} item={c} onNavigate={onNavigate} />)}
     </div>
   )
 }

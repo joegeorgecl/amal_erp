@@ -16,7 +16,7 @@ type PlatformSettings = Seller & { grace_days: number }
 export const totalsText = (totals?: Record<string, string>) => Object.entries(totals ?? {}).map(([c, v]) => money(c, v)).join(' · ') || '0'
 export const useSettings = () => useQuery({ queryKey: ['platform-settings'], queryFn: async () => (await api.get<PlatformSettings>('platform/settings')).data })
 
-const states = { trial: ['Free trial', 'violet'], active: ['Paid', 'green'], grace: ['Payment late', 'amber'], expired: ['Ended', 'red'], cancelled: ['Cancelled', 'slate'] } as const
+const states = { trial: ['Free trial', 'blue'], active: ['Paid', 'green'], grace: ['Payment late', 'amber'], expired: ['Ended', 'red'], cancelled: ['Cancelled', 'slate'] } as const
 export function StateBadge({ of: { state, remind } }: { of: Standing }) {
   const [label, tone] = state === 'active' && remind ? ['Ends soon', 'amber'] as const : states[state]
   return <Badge tone={tone}>{label}</Badge>
