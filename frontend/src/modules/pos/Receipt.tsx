@@ -71,11 +71,11 @@ export function Receipt({ sale, note }: { sale: SaleDetail; note?: ReturnDetail 
 }
 
 /** Keeps a copy of the receipt beside the app. Only that copy is visible to the printer (see index.css). */
-export function PrintButton({ sale, primary }: { sale: SaleDetail; primary?: boolean }) {
+export function PrintButton({ sale, primary, hint }: { sale: SaleDetail; primary?: boolean; hint?: string }) {
   const { t } = useI18n()
   return (
     <>
-      <Button variant={primary ? 'primary' : 'outline'} onClick={() => window.print()}><Printer size={16} /> {t('Print')}</Button>
+      <Button variant={primary ? 'primary' : 'outline'} onClick={() => window.print()}><Printer size={16} /> {t('Print')}{hint && ` (${hint})`}</Button>
       {createPortal(<div className="print-area"><Receipt sale={sale} /></div>, document.body)}
     </>
   )
